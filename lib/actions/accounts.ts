@@ -194,6 +194,7 @@ export async function createAccount(data: {
   safeRevalidatePath('/');
   safeRevalidatePath('/accounts');
   safeRevalidatePath('/transactions');
+  safeRevalidatePath('/reports');
   return { success: true, id: accountId };
 }
 
@@ -281,6 +282,7 @@ export async function updateAccount(
   safeRevalidatePath('/');
   safeRevalidatePath('/accounts');
   safeRevalidatePath('/transactions');
+  safeRevalidatePath('/reports');
   return { success: true };
 }
 
@@ -294,6 +296,7 @@ export async function archiveAccount(id: string) {
 
   safeRevalidatePath('/');
   safeRevalidatePath('/accounts');
+  safeRevalidatePath('/reports');
   return { success: true };
 }
 
@@ -352,6 +355,7 @@ export async function deleteAccount(id: string) {
   safeRevalidatePath('/');
   safeRevalidatePath('/accounts');
   safeRevalidatePath('/transactions');
+  safeRevalidatePath('/reports');
   return { success: true };
 }
 

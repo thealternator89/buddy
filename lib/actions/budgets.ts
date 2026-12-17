@@ -28,6 +28,7 @@ function safeRevalidateBudgetPaths() {
   try {
     revalidatePath('/');
     revalidatePath('/budgets');
+    revalidatePath('/reports');
   } catch {
     // Ignore outside request context
   }

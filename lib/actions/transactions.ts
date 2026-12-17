@@ -50,9 +50,11 @@ export interface TransactionWithDetails {
 export interface TransactionFilters {
   accountId?: string;
   categoryId?: string;
+  categoryIds?: string[];
   payeeId?: string;
   startDate?: string;
   endDate?: string;
+  excludeFromBudgets?: boolean;
   search?: string;
   limit?: number;
   offset?: number;
@@ -79,7 +81,20 @@ export async function getPaginatedTransactions(
   if (filters.accountId) {
     conditions.push(eq(transactions.accountId, filters.accountId));
   }
-  if (filters.categoryId) {
+  if (filters.categoryIds && filters.categoryIds.length > 0) {
+    const subtreeLists = await Promise.all(
+      filters.categoryIds.map((catId) => getCategorySubtreeIds(catId))
+    );
+    const unionIds = new Set<string>();
+    for (const list of subtreeLists) {
+      for (const id of list) {
+        unionIds.add(id);
+      }
+    }
+    if (unionIds.size > 0) {
+      conditions.push(inArray(transactions.categoryId, Array.from(unionIds)));
+    }
+  } else if (filters.categoryId) {
     const subtreeIds = await getCategorySubtreeIds(filters.categoryId);
     if (subtreeIds.length > 0) {
       conditions.push(inArray(transactions.categoryId, subtreeIds));
@@ -93,6 +108,9 @@ export async function getPaginatedTransactions(
   }
   if (filters.endDate) {
     conditions.push(lte(transactions.date, filters.endDate));
+  }
+  if (filters.excludeFromBudgets === false) {
+    conditions.push(eq(transactions.excludeFromBudgets, false));
   }
 
   const parentCategories = alias(categories, 'parent_categories');
@@ -433,6 +451,7 @@ export async function createTransaction(input: CreateTransactionInput) {
   safeRevalidatePath('/budgets');
   safeRevalidatePath('/transactions');
   safeRevalidatePath('/accounts');
+  safeRevalidatePath('/reports');
   return { success: true };
 }
 
@@ -541,6 +560,7 @@ export async function updateTransaction(
   safeRevalidatePath('/budgets');
   safeRevalidatePath('/transactions');
   safeRevalidatePath('/accounts');
+  safeRevalidatePath('/reports');
   return { success: true };
 }
 
@@ -576,6 +596,7 @@ export async function deleteTransaction(id: string) {
   safeRevalidatePath('/budgets');
   safeRevalidatePath('/transactions');
   safeRevalidatePath('/accounts');
+  safeRevalidatePath('/reports');
   return { success: true };
 }
 

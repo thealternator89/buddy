@@ -8,6 +8,7 @@ import {
   toggleTransactionCleared,
 } from '@/lib/actions/transactions';
 import { formatCurrency } from '@/lib/utils/currency';
+import { formatShortIsoDate } from '@/lib/utils/budget';
 import { deduplicateTransfers, getTransferDetails } from '@/lib/utils/transaction';
 import { cn } from '@/lib/utils';
 import {
@@ -19,6 +20,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Loader2,
+  X,
+  Calendar,
+  Tag,
+  PieChart,
 } from 'lucide-react';
 import { AccountWithBalance } from '@/lib/actions/accounts';
 import {
@@ -58,8 +63,12 @@ interface TransactionTableProps {
   payees?: PayeeWithRules[];
   selectedAccountId?: string;
   selectedCategoryId?: string;
+  selectedCategoryIds?: string[];
   selectedPayeeId?: string;
   initialSearch?: string;
+  startDate?: string;
+  endDate?: string;
+  budgetOnly?: boolean;
 }
 
 export function TransactionTable({
@@ -70,8 +79,12 @@ export function TransactionTable({
   payees = [],
   selectedAccountId,
   selectedCategoryId,
+  selectedCategoryIds,
   selectedPayeeId,
   initialSearch,
+  startDate,
+  endDate,
+  budgetOnly,
 }: TransactionTableProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -81,45 +94,63 @@ export function TransactionTable({
   const [filterAccount, setFilterAccount] = useState(selectedAccountId || '');
   const [filterCategory, setFilterCategory] = useState(selectedCategoryId || '');
   const [filterPayee, setFilterPayee] = useState(selectedPayeeId || '');
+  const [prevInitialSearch, setPrevInitialSearch] = useState(initialSearch);
+  const [prevSelectedAccountId, setPrevSelectedAccountId] = useState(selectedAccountId);
+  const [prevSelectedCategoryId, setPrevSelectedCategoryId] = useState(selectedCategoryId);
+  const [prevSelectedPayeeId, setPrevSelectedPayeeId] = useState(selectedPayeeId);
   const [selectedTransaction, setSelectedTransaction] = useState<TransactionWithDetails | null>(null);
 
   // Synchronize local states when props change (e.g. navigation / URL update)
-  useEffect(() => {
+  if (initialSearch !== prevInitialSearch) {
+    setPrevInitialSearch(initialSearch);
     setSearch(initialSearch || '');
-  }, [initialSearch]);
-
-  useEffect(() => {
+  }
+  if (selectedAccountId !== prevSelectedAccountId) {
+    setPrevSelectedAccountId(selectedAccountId);
     setFilterAccount(selectedAccountId || '');
-  }, [selectedAccountId]);
-
-  useEffect(() => {
+  }
+  if (selectedCategoryId !== prevSelectedCategoryId) {
+    setPrevSelectedCategoryId(selectedCategoryId);
     setFilterCategory(selectedCategoryId || '');
-  }, [selectedCategoryId]);
-
-  useEffect(() => {
+  }
+  if (selectedPayeeId !== prevSelectedPayeeId) {
+    setPrevSelectedPayeeId(selectedPayeeId);
     setFilterPayee(selectedPayeeId || '');
-  }, [selectedPayeeId]);
+  }
 
   const updateQuery = (updates: {
     account?: string;
     category?: string;
+    categories?: string;
     payee?: string;
     search?: string;
+    startDate?: string;
+    endDate?: string;
+    budgetOnly?: boolean;
     page?: number;
   }) => {
     const currentParams = new URLSearchParams(searchParams.toString());
 
     const targetAccount = updates.account !== undefined ? updates.account : (currentParams.get('account') || '');
     const targetCategory = updates.category !== undefined ? updates.category : (currentParams.get('category') || '');
+    const targetCategories = updates.categories !== undefined ? updates.categories : (currentParams.get('categories') || '');
     const targetPayee = updates.payee !== undefined ? updates.payee : (currentParams.get('payee') || '');
     const targetSearch = updates.search !== undefined ? updates.search : (currentParams.get('search') || '');
+    const targetStartDate = updates.startDate !== undefined ? updates.startDate : (currentParams.get('startDate') || '');
+    const targetEndDate = updates.endDate !== undefined ? updates.endDate : (currentParams.get('endDate') || '');
+    const targetBudgetOnly =
+      updates.budgetOnly !== undefined ? updates.budgetOnly : currentParams.get('budgetOnly') === '1';
     const targetPage = updates.page !== undefined ? updates.page : 1;
 
     const newParams = new URLSearchParams();
     if (targetAccount) newParams.set('account', targetAccount);
     if (targetCategory) newParams.set('category', targetCategory);
+    if (targetCategories) newParams.set('categories', targetCategories);
     if (targetPayee) newParams.set('payee', targetPayee);
     if (targetSearch.trim()) newParams.set('search', targetSearch.trim());
+    if (targetStartDate) newParams.set('startDate', targetStartDate);
+    if (targetEndDate) newParams.set('endDate', targetEndDate);
+    if (targetBudgetOnly) newParams.set('budgetOnly', '1');
     if (targetPage > 1) newParams.set('page', targetPage.toString());
 
     const qs = newParams.toString();
@@ -155,7 +186,7 @@ export function TransactionTable({
 
   const handleCategoryChange = (val: string) => {
     setFilterCategory(val);
-    updateQuery({ category: val, page: 1 });
+    updateQuery({ category: val, categories: '', page: 1 });
   };
 
   const handlePayeeChange = (val: string) => {
@@ -306,7 +337,14 @@ export function TransactionTable({
             />
           )}
 
-          {(filterAccount || filterCategory || filterPayee || search) && (
+          {(filterAccount ||
+            filterCategory ||
+            filterPayee ||
+            search ||
+            startDate ||
+            endDate ||
+            (selectedCategoryIds && selectedCategoryIds.length > 0) ||
+            budgetOnly) && (
             <button
               onClick={handleReset}
               className="text-xs text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 underline px-1 shrink-0"
@@ -316,6 +354,67 @@ export function TransactionTable({
           )}
         </div>
       </div>
+
+      {(startDate || endDate || (selectedCategoryIds && selectedCategoryIds.length > 0) || budgetOnly) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {(startDate || endDate) && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/70">
+              <Calendar className="h-3 w-3 shrink-0" />
+              <span>
+                Date:{' '}
+                {startDate && endDate
+                  ? `${formatShortIsoDate(startDate)} – ${formatShortIsoDate(endDate)}`
+                  : startDate
+                    ? `From ${formatShortIsoDate(startDate)}`
+                    : `Through ${formatShortIsoDate(endDate!)}`}
+              </span>
+              <button
+                type="button"
+                onClick={() => updateQuery({ startDate: '', endDate: '', page: 1 })}
+                className="ml-0.5 rounded-full p-0.5 hover:bg-emerald-200/70 dark:hover:bg-emerald-900"
+                title="Clear date filter"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          )}
+
+          {selectedCategoryIds && selectedCategoryIds.length > 0 && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-3 py-1 text-xs font-medium text-zinc-800 border border-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:border-zinc-700">
+              <Tag className="h-3 w-3 shrink-0 text-zinc-500 dark:text-zinc-400" />
+              <span>
+                Categories:{' '}
+                {selectedCategoryIds
+                  .map((id) => flatCategories.find((c) => c.id === id)?.name || id)
+                  .join(', ')}
+              </span>
+              <button
+                type="button"
+                onClick={() => updateQuery({ categories: '', page: 1 })}
+                className="ml-0.5 rounded-full p-0.5 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+                title="Clear category filter"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          )}
+
+          {budgetOnly && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-xs font-medium text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800/70">
+              <PieChart className="h-3 w-3 shrink-0" />
+              <span>Budget transactions only</span>
+              <button
+                type="button"
+                onClick={() => updateQuery({ budgetOnly: false, page: 1 })}
+                className="ml-0.5 rounded-full p-0.5 hover:bg-amber-200/70 dark:hover:bg-amber-900"
+                title="Clear budget-only filter"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Table & List Container */}
       <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xs dark:border-zinc-800 dark:bg-zinc-900">

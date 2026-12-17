@@ -9,6 +9,7 @@ import {
   SlidersHorizontal,
   LayoutDashboard,
   PieChart,
+  BarChart3,
   LogOut,
   User as UserIcon,
 } from 'lucide-react';
@@ -40,6 +41,7 @@ export function Navbar({
     { href: '/', label: 'Overview', icon: LayoutDashboard },
     { href: '/transactions', label: 'Transactions', icon: ArrowLeftRight },
     { href: '/budgets', label: 'Budgets', icon: PieChart },
+    { href: '/reports', label: 'Reports', icon: BarChart3 },
     { href: '/scheduled', label: 'Scheduled', icon: CalendarClock },
     { href: '/manage', label: 'Manage', icon: SlidersHorizontal },
   ];

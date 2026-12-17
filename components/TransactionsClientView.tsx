@@ -26,8 +26,12 @@ interface TransactionsClientViewProps {
   payees: PayeeWithRules[];
   selectedAccountId?: string;
   selectedCategoryId?: string;
+  selectedCategoryIds?: string[];
   selectedPayeeId?: string;
   initialSearch?: string;
+  startDate?: string;
+  endDate?: string;
+  budgetOnly?: boolean;
 }
 
 export function TransactionsClientView({
@@ -38,8 +42,12 @@ export function TransactionsClientView({
   payees,
   selectedAccountId,
   selectedCategoryId,
+  selectedCategoryIds,
   selectedPayeeId,
   initialSearch,
+  startDate,
+  endDate,
+  budgetOnly,
 }: TransactionsClientViewProps) {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
@@ -205,8 +213,12 @@ export function TransactionsClientView({
         payees={payees}
         selectedAccountId={selectedAccountId}
         selectedCategoryId={selectedCategoryId}
+        selectedCategoryIds={selectedCategoryIds}
         selectedPayeeId={selectedPayeeId}
         initialSearch={initialSearch}
+        startDate={startDate}
+        endDate={endDate}
+        budgetOnly={budgetOnly}
       />
 
       {isModalOpen && (
