@@ -8,7 +8,6 @@ import {
   CalendarClock,
   SlidersHorizontal,
   LayoutDashboard,
-  CreditCard,
   PieChart,
   LogOut,
   User as UserIcon,
@@ -39,7 +38,6 @@ export function Navbar({
 
   const navItems = [
     { href: '/', label: 'Overview', icon: LayoutDashboard },
-    { href: '/accounts', label: 'Accounts', icon: CreditCard },
     { href: '/transactions', label: 'Transactions', icon: ArrowLeftRight },
     { href: '/budgets', label: 'Budgets', icon: PieChart },
     { href: '/scheduled', label: 'Scheduled', icon: CalendarClock },

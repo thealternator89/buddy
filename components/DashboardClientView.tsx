@@ -217,13 +217,20 @@ export function DashboardClientView({
               href="/accounts"
               className="text-xs font-semibold text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 flex items-center gap-1"
             >
-              Manage <ArrowRight className="h-3.5 w-3.5" />
+              Manage Accounts <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
 
           {accounts.length === 0 ? (
             <div className="p-6 text-center text-xs text-zinc-400 rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800">
-              No accounts added yet.
+              <div>No accounts added yet.</div>
+              <Link
+                href="/accounts"
+                className="mt-3 inline-flex items-center gap-1 rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/70 dark:text-emerald-300 dark:hover:bg-emerald-900 transition-colors"
+              >
+                <span>Add Account</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
             </div>
           ) : activeGroups.length > 0 ? (
             <div className="space-y-6">
