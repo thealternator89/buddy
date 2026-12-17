@@ -49,6 +49,7 @@ export function TransactionsClientView({
     currentBalanceCents,
     excludedAccountCount,
     availableBalanceCents,
+    showAvailable,
   } = useMemo(() => {
     const selected = selectedAccountId
       ? accounts.find((a) => a.id === selectedAccountId)
@@ -64,21 +65,28 @@ export function TransactionsClientView({
       }
     }
 
-    const balanceCents = selected ? selected.balanceCents : netWorthCents;
     const hasCreditLimit =
       selected !== undefined &&
       selected.creditLimitCents !== null &&
       selected.creditLimitCents !== undefined &&
       selected.creditLimitCents > 0;
+    const isAvailableMode =
+      hasCreditLimit && selected.balanceDisplayMode === 'available';
     const availCents = hasCreditLimit
       ? (selected.availableBalanceCents ?? selected.creditLimitCents! + selected.balanceCents)
       : null;
+    const balanceCents = selected
+      ? isAvailableMode
+        ? availCents!
+        : selected.balanceCents
+      : netWorthCents;
 
     return {
       selectedAccount: selected,
       currentBalanceCents: balanceCents,
       excludedAccountCount: excludedCount,
       availableBalanceCents: availCents,
+      showAvailable: isAvailableMode,
     };
   }, [accounts, selectedAccountId]);
 
@@ -168,10 +176,21 @@ export function TransactionsClientView({
           </div>
           {availableBalanceCents !== null && selectedAccount?.creditLimitCents && (
             <div className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums mt-0.5">
-              Avail:{' '}
-              <span className="font-medium text-emerald-600 dark:text-emerald-400">
-                {formatCurrency(availableBalanceCents)}
-              </span>{' '}
+              {showAvailable ? (
+                <>
+                  Actual:{' '}
+                  <span className="font-medium text-zinc-700 dark:text-zinc-300">
+                    {formatCurrency(selectedAccount.balanceCents)}
+                  </span>
+                </>
+              ) : (
+                <>
+                  Avail:{' '}
+                  <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                    {formatCurrency(availableBalanceCents)}
+                  </span>
+                </>
+              )}{' '}
               • Limit: {formatCurrency(selectedAccount.creditLimitCents)}
             </div>
           )}
