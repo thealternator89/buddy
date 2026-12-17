@@ -36,7 +36,6 @@ export default async function TransactionsPage({ searchParams }: PageProps) {
     <TransactionsClientView
       transactions={paginatedData.transactions}
       pagination={paginatedData.pagination}
-      summary={paginatedData.summary}
       accounts={accounts}
       categories={categories}
       payees={payees}

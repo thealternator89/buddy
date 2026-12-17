@@ -68,9 +68,6 @@ export interface PaginatedTransactionsResult {
     totalCount: number;
     totalPages: number;
   };
-  summary: {
-    totalAmountCents: number;
-  };
 }
 
 export async function getPaginatedTransactions(
@@ -115,11 +112,10 @@ export async function getPaginatedTransactions(
 
   const whereClause = and(...conditions);
 
-  // 1. Get total count and aggregate net total for all matching items
+  // 1. Get total count for all matching items
   const countResult = await db
     .select({
       count: sql<number>`count(*)`,
-      totalAmountCents: sql<number>`coalesce(sum(${transactions.amountCents}), 0)`,
     })
     .from(transactions)
     .innerJoin(
@@ -138,7 +134,6 @@ export async function getPaginatedTransactions(
     .where(whereClause);
 
   const totalCount = Number(countResult[0]?.count ?? 0);
-  const totalAmountCents = Number(countResult[0]?.totalAmountCents ?? 0);
 
   const pageSize = filters.pageSize || filters.limit || 100;
   const rawPage = filters.page || 1;
@@ -228,9 +223,6 @@ export async function getPaginatedTransactions(
       pageSize,
       totalCount,
       totalPages,
-    },
-    summary: {
-      totalAmountCents,
     },
   };
 }

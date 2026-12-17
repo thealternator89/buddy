@@ -1,14 +1,17 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { TransactionTable } from './TransactionTable';
 import { TransactionModal } from './TransactionModal';
 import { CsvImportModal } from './CsvImportModal';
+import { AccountIcon } from './AccountIcon';
 import { TransactionWithDetails } from '@/lib/actions/transactions';
 import { AccountWithBalance } from '@/lib/actions/accounts';
 import { CategoryNode, CategoryFlatItem } from '@/lib/category-utils';
 import { PayeeWithRules } from '@/lib/actions/payees';
-import { PlusCircle, Upload } from 'lucide-react';
+import { formatCurrency } from '@/lib/utils/currency';
+import { cn } from '@/lib/utils';
+import { PlusCircle, Upload, Wallet } from 'lucide-react';
 
 interface TransactionsClientViewProps {
   transactions: TransactionWithDetails[];
@@ -17,9 +20,6 @@ interface TransactionsClientViewProps {
     pageSize: number;
     totalCount: number;
     totalPages: number;
-  };
-  summary?: {
-    totalAmountCents: number;
   };
   accounts: AccountWithBalance[];
   categories: (CategoryNode | CategoryFlatItem)[];
@@ -33,7 +33,6 @@ interface TransactionsClientViewProps {
 export function TransactionsClientView({
   transactions,
   pagination,
-  summary,
   accounts,
   categories,
   payees,
@@ -44,6 +43,44 @@ export function TransactionsClientView({
 }: TransactionsClientViewProps) {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+
+  const {
+    selectedAccount,
+    currentBalanceCents,
+    excludedAccountCount,
+    availableBalanceCents,
+  } = useMemo(() => {
+    const selected = selectedAccountId
+      ? accounts.find((a) => a.id === selectedAccountId)
+      : undefined;
+
+    let netWorthCents = 0;
+    let excludedCount = 0;
+    for (const acc of accounts) {
+      if (acc.excludeFromNetWorth) {
+        excludedCount += 1;
+      } else {
+        netWorthCents += acc.balanceCents;
+      }
+    }
+
+    const balanceCents = selected ? selected.balanceCents : netWorthCents;
+    const hasCreditLimit =
+      selected !== undefined &&
+      selected.creditLimitCents !== null &&
+      selected.creditLimitCents !== undefined &&
+      selected.creditLimitCents > 0;
+    const availCents = hasCreditLimit
+      ? (selected.availableBalanceCents ?? selected.creditLimitCents! + selected.balanceCents)
+      : null;
+
+    return {
+      selectedAccount: selected,
+      currentBalanceCents: balanceCents,
+      excludedAccountCount: excludedCount,
+      availableBalanceCents: availCents,
+    };
+  }, [accounts, selectedAccountId]);
 
   return (
     <div className="space-y-6">
@@ -76,10 +113,74 @@ export function TransactionsClientView({
         </div>
       </div>
 
+      {/* Current Balance Banner */}
+      <div className="rounded-2xl border border-zinc-200 bg-white px-4 py-3 sm:px-5 sm:py-4 shadow-2xs dark:border-zinc-800 dark:bg-zinc-900 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-100 dark:bg-zinc-800">
+            {selectedAccount ? (
+              <AccountIcon
+                icon={selectedAccount.icon}
+                type={selectedAccount.type}
+                className="h-4 w-4 sm:h-5 sm:w-5"
+              />
+            ) : (
+              <Wallet className="h-4 w-4 sm:h-5 sm:w-5 text-zinc-600 dark:text-zinc-300" />
+            )}
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              Current Balance
+            </div>
+            <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
+              {selectedAccount ? (
+                <>
+                  <span className="font-medium text-zinc-700 dark:text-zinc-300">
+                    {selectedAccount.name}
+                  </span>
+                  {selectedAccount.excludeFromNetWorth && (
+                    <span className="text-amber-600 dark:text-amber-400 font-medium">
+                      {' '}
+                      • Excluded from net worth
+                    </span>
+                  )}
+                </>
+              ) : excludedAccountCount > 0 ? (
+                `Excludes ${excludedAccountCount} non-net-worth ${
+                  excludedAccountCount === 1 ? 'account' : 'accounts'
+                }`
+              ) : (
+                'All accounts'
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="text-right shrink-0">
+          <div
+            className={cn(
+              'text-xl sm:text-2xl font-bold tracking-tight tabular-nums',
+              currentBalanceCents < 0
+                ? 'text-rose-600 dark:text-rose-400'
+                : 'text-zinc-900 dark:text-zinc-50'
+            )}
+          >
+            {formatCurrency(currentBalanceCents)}
+          </div>
+          {availableBalanceCents !== null && selectedAccount?.creditLimitCents && (
+            <div className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums mt-0.5">
+              Avail:{' '}
+              <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                {formatCurrency(availableBalanceCents)}
+              </span>{' '}
+              • Limit: {formatCurrency(selectedAccount.creditLimitCents)}
+            </div>
+          )}
+        </div>
+      </div>
+
       <TransactionTable
         initialTransactions={transactions}
         pagination={pagination}
-        summary={summary}
         accounts={accounts}
         categories={categories}
         payees={payees}

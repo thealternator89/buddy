@@ -53,9 +53,6 @@ interface TransactionTableProps {
     totalCount: number;
     totalPages: number;
   };
-  summary?: {
-    totalAmountCents: number;
-  };
   accounts: AccountWithBalance[];
   categories: (CategoryNode | CategoryFlatItem)[];
   payees?: PayeeWithRules[];
@@ -68,7 +65,6 @@ interface TransactionTableProps {
 export function TransactionTable({
   initialTransactions,
   pagination,
-  summary,
   accounts,
   categories: inputCategories,
   payees = [],
@@ -502,7 +498,7 @@ export function TransactionTable({
           </table>
         </div>
 
-        {/* Footer Summary & Pagination */}
+        {/* Footer & Pagination */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-zinc-100 bg-zinc-50/50 px-4 py-3 text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900/30 dark:text-zinc-400">
           <div className="flex items-center justify-between sm:justify-start gap-2">
             <span>
@@ -595,24 +591,6 @@ export function TransactionTable({
               </div>
             </>
           )}
-
-          {/* Totals */}
-          <div className="flex items-center justify-between sm:justify-end gap-4 border-t border-zinc-200/50 sm:border-t-0 pt-2 sm:pt-0 dark:border-zinc-800/50">
-            <span>
-              Page Net:{' '}
-              <strong className="text-zinc-900 dark:text-zinc-100">
-                {formatCurrency(initialTransactions.reduce((acc, t) => acc + t.amountCents, 0))}
-              </strong>
-            </span>
-            {summary !== undefined && (
-              <span>
-                Total Net:{' '}
-                <strong className="text-zinc-900 dark:text-zinc-100">
-                  {formatCurrency(summary.totalAmountCents)}
-                </strong>
-              </span>
-            )}
-          </div>
         </div>
       </div>
 
