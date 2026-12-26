@@ -53,7 +53,11 @@ export function DashboardClientView({
   // Count due scheduled transactions for a badge on mobile tab
   const dueCount = useMemo(() => {
     return scheduledTransactions.filter(
-      (item) => getScheduledDueStatus(item.nextDueDate, todayStr).isDue
+      (item) =>
+        getScheduledDueStatus(item.nextDueDate, todayStr, {
+          scheduleType: item.scheduleType,
+          reminderDaysBefore: item.reminderDaysBefore,
+        }).isDue
     ).length;
   }, [scheduledTransactions, todayStr]);
 

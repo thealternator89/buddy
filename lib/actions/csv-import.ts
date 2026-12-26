@@ -428,6 +428,7 @@ export async function importCsvTransactions(csvContent: string): Promise<CsvImpo
 
   // Revalidate application cache paths
   safeRevalidatePath('/');
+  safeRevalidatePath('/scheduled');
   safeRevalidatePath('/budgets');
   safeRevalidatePath('/transactions');
   safeRevalidatePath('/accounts');

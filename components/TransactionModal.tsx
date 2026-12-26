@@ -18,6 +18,7 @@ import { resolvePayeeCategory, formatRuleCondition, RuleMatchResult } from '@/li
 import { createTransaction } from '@/lib/actions/transactions';
 import { ScheduledTransactionWithDetails } from '@/lib/actions/scheduled-transactions';
 import { getLocalTodayIso, FREQUENCY_LABELS } from '@/lib/utils/scheduled';
+import { formatCurrency } from '@/lib/utils/currency';
 import { APP_CONFIG } from '@/lib/constants';
 
 import { CurrencyInput } from './CurrencyInput';
@@ -49,8 +50,7 @@ export function TransactionModal({
   const sortedAccounts = useMemo(() => sortAccountsByGroupAndOrder(accounts), [accounts]);
   const [type, setType] = useState<TxType>(() => {
     if (prefillScheduled) {
-      if (prefillScheduled.transferAccountId) return 'transfer';
-      return prefillScheduled.amountCents > 0 ? 'income' : 'expense';
+      return prefillScheduled.direction;
     }
     return 'expense';
   });
@@ -75,9 +75,16 @@ export function TransactionModal({
   });
   const [categoryId, setCategoryId] = useState(prefillScheduled?.categoryId || '');
   const [categorySuggestion, setCategorySuggestion] = useState<RuleMatchResult | null>(null);
-  const [amountCents, setAmountCents] = useState<number>(
-    prefillScheduled ? Math.abs(prefillScheduled.amountCents) : 0
-  );
+  const [amountCents, setAmountCents] = useState<number>(() => {
+    if (
+      prefillScheduled &&
+      prefillScheduled.scheduleType !== 'approximate' &&
+      prefillScheduled.amountCents !== null
+    ) {
+      return Math.abs(prefillScheduled.amountCents);
+    }
+    return 0;
+  });
   const [date, setDate] = useState(() => getLocalTodayIso());
   const [notes, setNotes] = useState(prefillScheduled?.notes || '');
   const [isCleared, setIsCleared] = useState(true);
@@ -165,6 +172,7 @@ export function TransactionModal({
             isCleared,
             excludeFromBudgets: false,
             scheduledTransactionId: prefillScheduled?.id,
+            scheduledCycleDate: prefillScheduled?.nextDueDate,
           });
           onClose();
         } catch (err: unknown) {
@@ -196,6 +204,7 @@ export function TransactionModal({
             isCleared,
             excludeFromBudgets,
             scheduledTransactionId: prefillScheduled?.id,
+            scheduledCycleDate: prefillScheduled?.nextDueDate,
           });
           onClose();
         } catch (err: unknown) {
@@ -215,7 +224,11 @@ export function TransactionModal({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-zinc-100 pb-4 dark:border-zinc-800">
           <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
-            {prefillScheduled ? 'Configure & Create Scheduled Transaction' : 'Record Transaction'}
+            {prefillScheduled?.scheduleType === 'approximate'
+              ? 'Record Approximate Payment'
+              : prefillScheduled
+              ? 'Configure & Create Scheduled Transaction'
+              : 'Record Transaction'}
           </h2>
           <button
             onClick={onClose}
@@ -229,8 +242,25 @@ export function TransactionModal({
           <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
             <CalendarClock className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
             <span>
-              Scheduled for <strong>{prefillScheduled.nextDueDate}</strong> (
-              {FREQUENCY_LABELS[prefillScheduled.frequency]}). Saving will record this transaction and advance the schedule.
+              {prefillScheduled.scheduleType === 'approximate' ? (
+                <>
+                  Enter the actual amount for the bill due{' '}
+                  <strong>{prefillScheduled.nextDueDate}</strong> (
+                  {FREQUENCY_LABELS[prefillScheduled.frequency]}).
+                  {prefillScheduled.amountCents !== null && (
+                    <>
+                      {' '}
+                      Estimated: ~{formatCurrency(Math.abs(prefillScheduled.amountCents))}.
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  Scheduled for <strong>{prefillScheduled.nextDueDate}</strong> (
+                  {FREQUENCY_LABELS[prefillScheduled.frequency]}). Saving will record this
+                  transaction and advance the schedule.
+                </>
+              )}
             </span>
           </div>
         )}
