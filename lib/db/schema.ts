@@ -241,12 +241,21 @@ export const transactions = pgTable(
     isCleared: boolean('is_cleared').notNull().default(true),
     excludeFromBudgets: boolean('exclude_from_budgets').notNull().default(false),
     transferId: text('transfer_id'), // Paired transaction id for inter-account transfers
+    scheduledTransactionId: text('scheduled_transaction_id').references(
+      () => scheduledTransactions.id,
+      { onDelete: 'set null' }
+    ),
+    scheduledCycleDate: text('scheduled_cycle_date'), // YYYY-MM-DD
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index('transactions_user_id_date_idx').on(table.userId, table.date),
     index('transactions_user_id_account_id_idx').on(table.userId, table.accountId),
+    index('transactions_user_id_scheduled_tx_id_idx').on(
+      table.userId,
+      table.scheduledTransactionId
+    ),
   ]
 );
 
@@ -267,6 +276,10 @@ export const transactionsRelations = relations(transactions, ({ one }) => ({
     fields: [transactions.categoryId],
     references: [categories.id],
   }),
+  scheduledTransaction: one(scheduledTransactions, {
+    fields: [transactions.scheduledTransactionId],
+    references: [scheduledTransactions.id],
+  }),
 }));
 
 export const scheduledTransactions = pgTable(
@@ -284,12 +297,24 @@ export const scheduledTransactions = pgTable(
     }),
     payeeId: text('payee_id').references(() => payees.id, { onDelete: 'set null' }),
     categoryId: text('category_id').references(() => categories.id, { onDelete: 'set null' }),
-    amountCents: integer('amount_cents').notNull(), // Negative = Outflow/Transfer, Positive = Inflow
+    scheduleType: text('schedule_type', {
+      enum: ['recurring', 'deadline', 'approximate'],
+    })
+      .notNull()
+      .default('recurring'),
+    direction: text('direction', {
+      enum: ['expense', 'income', 'transfer'],
+    })
+      .notNull()
+      .default('expense'),
+    amountCents: integer('amount_cents'), // Negative = Outflow/Transfer, Positive = Inflow, null = unset (approximate only)
     frequency: text('frequency', {
       enum: ['once', 'weekly', 'fortnightly', 'monthly', 'quarterly', 'yearly'],
     }).notNull(),
     startDate: text('start_date').notNull(), // YYYY-MM-DD
     nextDueDate: text('next_due_date').notNull(), // YYYY-MM-DD
+    reminderDaysBefore: integer('reminder_days_before').notNull().default(5),
+    skippedCycles: text('skipped_cycles').notNull().default('[]'),
     notes: text('notes'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -300,7 +325,7 @@ export const scheduledTransactions = pgTable(
   ]
 );
 
-export const scheduledTransactionsRelations = relations(scheduledTransactions, ({ one }) => ({
+export const scheduledTransactionsRelations = relations(scheduledTransactions, ({ one, many }) => ({
   user: one(users, {
     fields: [scheduledTransactions.userId],
     references: [users.id],
@@ -321,6 +346,7 @@ export const scheduledTransactionsRelations = relations(scheduledTransactions, (
     fields: [scheduledTransactions.categoryId],
     references: [categories.id],
   }),
+  linkedTransactions: many(transactions),
 }));
 
 export const budgetGroups = pgTable(
@@ -465,3 +491,5 @@ export type BudgetVersionCategory = typeof budgetVersionCategories.$inferSelect;
 export type NewBudgetVersionCategory = typeof budgetVersionCategories.$inferInsert;
 export type BudgetFrequency = 'weekly' | 'monthly' | 'yearly';
 export type BalanceDisplayMode = 'actual' | 'available';
+export type ScheduleType = 'recurring' | 'deadline' | 'approximate';
+export type ScheduledDirection = 'expense' | 'income' | 'transfer';

@@ -267,6 +267,7 @@ export type CreateTransactionInput =
       isCleared?: boolean;
       excludeFromBudgets?: boolean;
       scheduledTransactionId?: string;
+      scheduledCycleDate?: string;
     }
   | {
       isTransfer: true;
@@ -278,6 +279,7 @@ export type CreateTransactionInput =
       isCleared?: boolean;
       excludeFromBudgets?: boolean;
       scheduledTransactionId?: string;
+      scheduledCycleDate?: string;
     };
 
 export async function createTransaction(input: CreateTransactionInput) {
@@ -318,6 +320,8 @@ export async function createTransaction(input: CreateTransactionInput) {
         isCleared: input.isCleared ?? true,
         excludeFromBudgets: input.excludeFromBudgets ?? false,
         transferId: destTxId,
+        scheduledTransactionId: input.scheduledTransactionId || null,
+        scheduledCycleDate: input.scheduledCycleDate || null,
       });
 
       // Destination Inflow
@@ -331,6 +335,8 @@ export async function createTransaction(input: CreateTransactionInput) {
         isCleared: input.isCleared ?? true,
         excludeFromBudgets: input.excludeFromBudgets ?? false,
         transferId: sourceTxId,
+        scheduledTransactionId: input.scheduledTransactionId || null,
+        scheduledCycleDate: input.scheduledCycleDate || null,
       });
     });
   } else {
@@ -397,6 +403,8 @@ export async function createTransaction(input: CreateTransactionInput) {
       notes: input.notes || null,
       isCleared: input.isCleared ?? true,
       excludeFromBudgets: input.excludeFromBudgets ?? false,
+      scheduledTransactionId: input.scheduledTransactionId || null,
+      scheduledCycleDate: input.scheduledCycleDate || null,
     });
   }
 
@@ -414,40 +422,42 @@ export async function createTransaction(input: CreateTransactionInput) {
 
     if (existingScheduled.length > 0) {
       const sched = existingScheduled[0];
-      const nextDate = calculateNextDueDate(
-        sched.nextDueDate,
-        sched.frequency as ScheduledFrequency,
-        sched.startDate
-      );
+      if (sched.scheduleType === 'recurring') {
+        const nextDate = calculateNextDueDate(
+          sched.nextDueDate,
+          sched.frequency as ScheduledFrequency,
+          sched.startDate
+        );
 
-      if (!nextDate) {
-        await db
-          .delete(scheduledTransactions)
-          .where(
-            and(
-              eq(scheduledTransactions.id, sched.id),
-              eq(scheduledTransactions.userId, user.id)
-            )
-          );
-      } else {
-        await db
-          .update(scheduledTransactions)
-          .set({
-            nextDueDate: nextDate,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(scheduledTransactions.id, sched.id),
-              eq(scheduledTransactions.userId, user.id)
-            )
-          );
+        if (!nextDate) {
+          await db
+            .delete(scheduledTransactions)
+            .where(
+              and(
+                eq(scheduledTransactions.id, sched.id),
+                eq(scheduledTransactions.userId, user.id)
+              )
+            );
+        } else {
+          await db
+            .update(scheduledTransactions)
+            .set({
+              nextDueDate: nextDate,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(scheduledTransactions.id, sched.id),
+                eq(scheduledTransactions.userId, user.id)
+              )
+            );
+        }
       }
     }
-    safeRevalidatePath('/scheduled');
   }
 
   safeRevalidatePath('/');
+  safeRevalidatePath('/scheduled');
   safeRevalidatePath('/budgets');
   safeRevalidatePath('/transactions');
   safeRevalidatePath('/accounts');
@@ -557,6 +567,7 @@ export async function updateTransaction(
   }
 
   safeRevalidatePath('/');
+  safeRevalidatePath('/scheduled');
   safeRevalidatePath('/budgets');
   safeRevalidatePath('/transactions');
   safeRevalidatePath('/accounts');
@@ -593,6 +604,7 @@ export async function deleteTransaction(id: string) {
   }
 
   safeRevalidatePath('/');
+  safeRevalidatePath('/scheduled');
   safeRevalidatePath('/budgets');
   safeRevalidatePath('/transactions');
   safeRevalidatePath('/accounts');

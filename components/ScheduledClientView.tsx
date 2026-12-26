@@ -33,6 +33,7 @@ import {
   getLocalTodayIso,
   getScheduledDueStatus,
   DueStatusInfo,
+  SCHEDULE_TYPE_LABELS,
 } from '@/lib/utils/scheduled';
 import { useBrowserTodayIso } from '@/lib/utils/timezone';
 import { ScheduledTransactionModal } from './ScheduledTransactionModal';
@@ -69,7 +70,10 @@ export function ScheduledClientView({
   const enrichedItems = useMemo(() => {
     return scheduledTransactions.map((item) => ({
       item,
-      dueInfo: getScheduledDueStatus(item.nextDueDate, todayStr),
+      dueInfo: getScheduledDueStatus(item.nextDueDate, todayStr, {
+        scheduleType: item.scheduleType,
+        reminderDaysBefore: item.reminderDaysBefore,
+      }),
     }));
   }, [scheduledTransactions, todayStr]);
 
@@ -86,13 +90,15 @@ export function ScheduledClientView({
       const categoryMatch = item.categoryName?.toLowerCase().includes(q);
       const parentCategoryMatch = item.parentCategoryName?.toLowerCase().includes(q);
       const notesMatch = item.notes?.toLowerCase().includes(q);
+      const typeMatch = SCHEDULE_TYPE_LABELS[item.scheduleType].toLowerCase().includes(q);
       return Boolean(
         payeeMatch ||
           accountMatch ||
           transferAccountMatch ||
           categoryMatch ||
           parentCategoryMatch ||
-          notesMatch
+          notesMatch ||
+          typeMatch
       );
     });
   }, [enrichedItems, search, statusFilter]);
@@ -104,8 +110,14 @@ export function ScheduledClientView({
 
   const next30DaysOutflowCents = useMemo(() => {
     return enrichedItems
-      .filter((e) => e.dueInfo.daysDiff <= 30 && !e.item.transferAccountId && e.item.amountCents < 0)
-      .reduce((sum, e) => sum + Math.abs(e.item.amountCents), 0);
+      .filter(
+        (e) =>
+          e.dueInfo.daysDiff <= 30 &&
+          e.item.scheduleType !== 'approximate' &&
+          e.item.direction === 'expense' &&
+          e.item.amountCents !== null
+      )
+      .reduce((sum, e) => sum + Math.abs(e.item.amountCents!), 0);
   }, [enrichedItems]);
 
   const dueFiltered = useMemo(
@@ -132,7 +144,7 @@ export function ScheduledClientView({
     setProcessingAction({ id: item.id, type: 'skip' });
     startTransition(async () => {
       try {
-        await advanceScheduledTransaction(item.id);
+        await advanceScheduledTransaction(item.id, getLocalTodayIso());
       } finally {
         setProcessingAction(null);
       }
@@ -157,19 +169,40 @@ export function ScheduledClientView({
     item: ScheduledTransactionWithDetails;
     dueInfo: DueStatusInfo;
   }) => {
-    const isTransfer = Boolean(item.transferAccountId);
-    const isIncome = !isTransfer && item.amountCents > 0;
-    const isOverdue = dueInfo.status === 'overdue';
-    const isDueToday = dueInfo.status === 'due_today';
+    const isTransfer = item.direction === 'transfer';
+    const isIncome = item.direction === 'income';
+    const isApproximate = item.scheduleType === 'approximate';
+    const isUrgent = dueInfo.status === 'overdue' || dueInfo.status === 'missed';
+    const isAttention = dueInfo.status === 'due_today' || dueInfo.status === 'due_soon';
     const isBusy = isPending && processingAction?.id === item.id;
+
+    const renderAmount = () => {
+      if (isApproximate) {
+        if (item.amountCents === null) {
+          return (
+            <span className="text-zinc-500 dark:text-zinc-400 italic font-medium">
+              Variable
+            </span>
+          );
+        }
+        const formatted = isTransfer
+          ? formatCurrency(Math.abs(item.amountCents))
+          : formatCurrency(item.amountCents, { showSign: isIncome });
+        return `~${formatted}`;
+      }
+      const safeAmount = item.amountCents ?? 0;
+      return isTransfer
+        ? formatCurrency(Math.abs(safeAmount))
+        : formatCurrency(safeAmount, { showSign: isIncome });
+    };
 
     return (
       <div
         key={item.id}
         className={`flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 sm:p-5 transition-colors ${
-          isOverdue
+          isUrgent
             ? 'bg-rose-50/40 hover:bg-rose-50/70 dark:bg-rose-950/15 dark:hover:bg-rose-950/25'
-            : isDueToday
+            : isAttention
             ? 'bg-amber-50/40 hover:bg-amber-50/70 dark:bg-amber-950/15 dark:hover:bg-amber-950/25'
             : 'hover:bg-zinc-50/80 dark:hover:bg-zinc-800/40'
         }`}
@@ -198,9 +231,9 @@ export function ScheduledClientView({
             <div className="flex items-center gap-2 flex-wrap">
               <span
                 className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                  isOverdue
+                  isUrgent
                     ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/80 dark:text-rose-300'
-                    : isDueToday
+                    : isAttention
                     ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300'
                     : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
                 }`}
@@ -214,7 +247,19 @@ export function ScheduledClientView({
                 <span className="opacity-75">• {item.nextDueDate}</span>
               </span>
 
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+              <span
+                className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                  item.scheduleType === 'deadline'
+                    ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
+                    : item.scheduleType === 'approximate'
+                    ? 'bg-violet-100 text-violet-700 dark:bg-violet-950/70 dark:text-violet-300'
+                    : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                }`}
+              >
+                {SCHEDULE_TYPE_LABELS[item.scheduleType]}
+              </span>
+
+              <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2.5 py-0.5 text-xs font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
                 <Repeat className="h-3 w-3" />
                 {FREQUENCY_LABELS[item.frequency]}
               </span>
@@ -267,9 +312,7 @@ export function ScheduledClientView({
                   : 'text-zinc-900 dark:text-zinc-100'
               }`}
             >
-              {isTransfer
-                ? formatCurrency(Math.abs(item.amountCents))
-                : formatCurrency(item.amountCents, { showSign: isIncome })}
+              {renderAmount()}
             </div>
             <div className="text-[11px] text-zinc-400">
               {FREQUENCY_LABELS[item.frequency]}
@@ -277,33 +320,48 @@ export function ScheduledClientView({
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap">
-            {/* Primary 1-Click Create Button (Always available) */}
-            <button
-              type="button"
-              onClick={() => handleCreateNow(item)}
-              disabled={isBusy}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-2xs hover:bg-emerald-700 disabled:opacity-50 transition-colors"
-              title="Create transaction dated today and advance schedule"
-            >
-              {isBusy && processingAction?.type === 'create' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Check className="h-3.5 w-3.5" />
-              )}
-              <span>Create</span>
-            </button>
+            {isApproximate ? (
+              <button
+                type="button"
+                onClick={() => setConfiguringItem(item)}
+                disabled={isBusy}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-2xs hover:bg-emerald-700 disabled:opacity-50 transition-colors"
+                title="Enter the actual bill amount to record this payment"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span>Record</span>
+              </button>
+            ) : (
+              <>
+                {/* Primary 1-Click Create Button */}
+                <button
+                  type="button"
+                  onClick={() => handleCreateNow(item)}
+                  disabled={isBusy}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-2xs hover:bg-emerald-700 disabled:opacity-50 transition-colors"
+                  title="Create transaction dated today and advance schedule"
+                >
+                  {isBusy && processingAction?.type === 'create' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Check className="h-3.5 w-3.5" />
+                  )}
+                  <span>Create</span>
+                </button>
 
-            {/* Configure & Create Button (Opens pre-filled TransactionModal) */}
-            <button
-              type="button"
-              onClick={() => setConfiguringItem(item)}
-              disabled={isBusy}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-700 shadow-2xs hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 transition-colors"
-              title="Open pre-filled transaction modal to configure details before creating"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>Configure</span>
-            </button>
+                {/* Configure & Create Button (Opens pre-filled TransactionModal) */}
+                <button
+                  type="button"
+                  onClick={() => setConfiguringItem(item)}
+                  disabled={isBusy}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-700 shadow-2xs hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 transition-colors"
+                  title="Open pre-filled transaction modal to configure details before creating"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>Configure</span>
+                </button>
+              </>
+            )}
 
             {/* Skip Next Occurrence Button */}
             <button
@@ -392,7 +450,7 @@ export function ScheduledClientView({
           }`}
         >
           <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-            Due or Overdue Now
+            Due &amp; Missed Now
           </div>
           <div
             className={`mt-1 text-2xl font-bold ${
@@ -501,7 +559,7 @@ export function ScheduledClientView({
               <div className="flex items-center gap-2 px-1">
                 <span className="h-2 w-2 rounded-full bg-amber-500" />
                 <h2 className="text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
-                  Due & Overdue ({dueFiltered.length})
+                  Due &amp; Missed ({dueFiltered.length})
                 </h2>
               </div>
               <div className="overflow-hidden rounded-2xl border border-amber-200/90 bg-white divide-y divide-zinc-100 shadow-xs dark:border-amber-900/50 dark:bg-zinc-900 dark:divide-zinc-800">

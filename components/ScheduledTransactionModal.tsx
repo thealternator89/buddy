@@ -21,9 +21,14 @@ import {
   ScheduledTransactionWithDetails,
 } from '@/lib/actions/scheduled-transactions';
 import {
+  DEFAULT_REMINDER_DAYS_BEFORE,
   FREQUENCY_OPTIONS,
   getLocalTodayIso,
+  RECURRING_ONLY_FREQUENCY_OPTIONS,
+  SCHEDULE_TYPE_OPTIONS,
+  ScheduledDirection,
   ScheduledFrequency,
+  ScheduleType,
 } from '@/lib/utils/scheduled';
 import { APP_CONFIG } from '@/lib/constants';
 
@@ -53,10 +58,13 @@ export function ScheduledTransactionModal({
 }: ScheduledTransactionModalProps) {
   const sortedAccounts = useMemo(() => sortAccountsByGroupAndOrder(accounts), [accounts]);
 
+  const [scheduleType, setScheduleType] = useState<ScheduleType>(
+    editingItem?.scheduleType || 'recurring'
+  );
+
   const [type, setType] = useState<TxType>(() => {
     if (editingItem) {
-      if (editingItem.transferAccountId) return 'transfer';
-      return editingItem.amountCents > 0 ? 'income' : 'expense';
+      return editingItem.direction;
     }
     return 'expense';
   });
@@ -81,7 +89,7 @@ export function ScheduledTransactionModal({
   const [categoryId, setCategoryId] = useState(editingItem?.categoryId || '');
   const [categorySuggestion, setCategorySuggestion] = useState<RuleMatchResult | null>(null);
   const [amountCents, setAmountCents] = useState<number>(
-    editingItem ? Math.abs(editingItem.amountCents) : 0
+    editingItem && editingItem.amountCents !== null ? Math.abs(editingItem.amountCents) : 0
   );
   const [frequency, setFrequency] = useState<ScheduledFrequency>(
     editingItem?.frequency || 'monthly'
@@ -92,9 +100,20 @@ export function ScheduledTransactionModal({
   const [nextDueDate, setNextDueDate] = useState(
     editingItem?.nextDueDate || editingItem?.startDate || getLocalTodayIso()
   );
+  const [reminderDaysBefore, setReminderDaysBefore] = useState<number>(
+    editingItem?.reminderDaysBefore ?? DEFAULT_REMINDER_DAYS_BEFORE
+  );
   const [notes, setNotes] = useState(editingItem?.notes || '');
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+
+  const handleSwitchScheduleType = (nextType: ScheduleType) => {
+    setScheduleType(nextType);
+    if (nextType !== 'recurring' && frequency === 'once') {
+      setFrequency('monthly');
+    }
+    setError(null);
+  };
 
   const applyPayeeCategory = (
     targetPayee: PayeeWithRules | null,
@@ -149,12 +168,13 @@ export function ScheduledTransactionModal({
     e.preventDefault();
     setError(null);
 
-    if (amountCents <= 0) {
+    if (scheduleType !== 'approximate' && amountCents <= 0) {
       setError('Please enter an amount greater than $0.00.');
       return;
     }
 
     const effectiveNextDue = editingItem ? nextDueDate : startDate;
+    const clampedReminderDays = Math.min(365, Math.max(0, Math.round(reminderDaysBefore || 0)));
 
     if (type === 'transfer') {
       if (!accountId || !destAccountId) {
@@ -170,12 +190,14 @@ export function ScheduledTransactionModal({
         try {
           const payload = {
             isTransfer: true as const,
+            scheduleType,
             sourceAccountId: accountId,
             destinationAccountId: destAccountId,
-            amountCents,
+            amountCents: amountCents > 0 ? amountCents : null,
             frequency,
             startDate,
             nextDueDate: effectiveNextDue,
+            reminderDaysBefore: clampedReminderDays,
             notes: notes.trim() || undefined,
           };
 
@@ -199,12 +221,17 @@ export function ScheduledTransactionModal({
         return;
       }
 
-      const signedAmount = type === 'expense' ? -amountCents : amountCents;
+      const direction: Exclude<ScheduledDirection, 'transfer'> =
+        type === 'income' ? 'income' : 'expense';
+      const signedAmount =
+        amountCents > 0 ? (direction === 'expense' ? -amountCents : amountCents) : null;
 
       startTransition(async () => {
         try {
           const payload = {
             isTransfer: false as const,
+            scheduleType,
+            direction,
             accountId,
             payeeName: payeeName.trim(),
             categoryId: categoryId || null,
@@ -212,6 +239,7 @@ export function ScheduledTransactionModal({
             frequency,
             startDate,
             nextDueDate: effectiveNextDue,
+            reminderDaysBefore: clampedReminderDays,
             notes: notes.trim() || undefined,
           };
 
@@ -255,8 +283,34 @@ export function ScheduledTransactionModal({
           </button>
         </div>
 
+        {/* Schedule Type Selector */}
+        <div className="mt-4 space-y-1.5">
+          <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+            Payment Type
+          </div>
+          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-800">
+            {SCHEDULE_TYPE_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => handleSwitchScheduleType(opt.value)}
+                className={`py-1.5 px-2 text-xs font-semibold rounded-lg transition-all ${
+                  scheduleType === opt.value
+                    ? 'bg-white text-emerald-700 shadow-xs dark:bg-zinc-900 dark:text-emerald-400'
+                    : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            {SCHEDULE_TYPE_OPTIONS.find((opt) => opt.value === scheduleType)?.description}
+          </p>
+        </div>
+
         {/* Transaction Type Tabs */}
-        <div className="grid grid-cols-3 gap-2 p-1 mt-4 rounded-xl bg-zinc-100 dark:bg-zinc-800">
+        <div className="grid grid-cols-3 gap-2 p-1 mt-3 rounded-xl bg-zinc-100 dark:bg-zinc-800">
           <button
             type="button"
             onClick={() => handleSwitchType('expense')}
@@ -305,7 +359,9 @@ export function ScheduledTransactionModal({
           {/* Amount input */}
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-              Amount ({APP_CONFIG.currency.code})
+              {scheduleType === 'approximate'
+                ? `Estimated Amount (${APP_CONFIG.currency.code}, optional)`
+                : `Amount (${APP_CONFIG.currency.code})`}
             </label>
             <div className="mt-1">
               <CurrencyInput
@@ -315,6 +371,11 @@ export function ScheduledTransactionModal({
                 autoFocus
               />
             </div>
+            {scheduleType === 'approximate' && (
+              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                Optional — used for future reporting only. You&apos;ll enter the actual amount when recording.
+              </p>
+            )}
           </div>
 
           {/* Transfer Account Selectors */}
@@ -474,7 +535,10 @@ export function ScheduledTransactionModal({
                 onChange={(e) => setFrequency(e.target.value as ScheduledFrequency)}
                 className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
               >
-                {FREQUENCY_OPTIONS.map((opt) => (
+                {(scheduleType === 'recurring'
+                  ? FREQUENCY_OPTIONS
+                  : RECURRING_ONLY_FREQUENCY_OPTIONS
+                ).map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
                   </option>
@@ -482,6 +546,28 @@ export function ScheduledTransactionModal({
               </select>
             </div>
           </div>
+
+          {scheduleType !== 'recurring' && (
+            <div>
+              <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                Remind me before due date (days)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={365}
+                value={reminderDaysBefore}
+                onChange={(e) => {
+                  const parsed = parseInt(e.target.value, 10);
+                  setReminderDaysBefore(Number.isNaN(parsed) ? 0 : Math.min(365, Math.max(0, parsed)));
+                }}
+                className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+              />
+              <p className="mt-1 text-xs text-zinc-400">
+                Appears as &ldquo;Due soon&rdquo; this many days before the due date.
+              </p>
+            </div>
+          )}
 
           {editingItem && (
             <div>

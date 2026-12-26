@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Check,
   SlidersHorizontal,
+  SkipForward,
   ArrowLeftRight,
   ArrowDownLeft,
   ArrowUpRight,
@@ -18,6 +19,7 @@ import {
 import {
   ScheduledTransactionWithDetails,
   postScheduledTransactionNow,
+  advanceScheduledTransaction,
 } from '@/lib/actions/scheduled-transactions';
 import { AccountWithBalance } from '@/lib/actions/accounts';
 import { CategoryNode, CategoryFlatItem } from '@/lib/category-utils';
@@ -27,6 +29,7 @@ import {
   FREQUENCY_LABELS,
   getLocalTodayIso,
   getScheduledDueStatus,
+  SCHEDULE_TYPE_LABELS,
 } from '@/lib/utils/scheduled';
 import { useBrowserTodayIso } from '@/lib/utils/timezone';
 import { TransactionModal } from './TransactionModal';
@@ -47,7 +50,10 @@ export function DueScheduledCarousel({
   const [currentIndex, setCurrentIndex] = useState(0);
   const [configuringItem, setConfiguringItem] =
     useState<ScheduledTransactionWithDetails | null>(null);
-  const [processingId, setProcessingId] = useState<string | null>(null);
+  const [processingAction, setProcessingAction] = useState<{
+    id: string;
+    type: 'create' | 'skip';
+  } | null>(null);
   const [isPending, startTransition] = useTransition();
 
   const todayStr = useBrowserTodayIso();
@@ -56,7 +62,10 @@ export function DueScheduledCarousel({
     return scheduledTransactions
       .map((item) => ({
         item,
-        dueInfo: getScheduledDueStatus(item.nextDueDate, todayStr),
+        dueInfo: getScheduledDueStatus(item.nextDueDate, todayStr, {
+          scheduleType: item.scheduleType,
+          reminderDaysBefore: item.reminderDaysBefore,
+        }),
       }))
       .filter((entry) => entry.dueInfo.isDue);
   }, [scheduledTransactions, todayStr]);
@@ -69,9 +78,11 @@ export function DueScheduledCarousel({
   const currentEntry = dueItems[safeIndex];
   const { item, dueInfo } = currentEntry;
 
-  const isTransfer = Boolean(item.transferAccountId);
-  const isIncome = !isTransfer && item.amountCents > 0;
-  const isOverdue = dueInfo.status === 'overdue';
+  const isTransfer = item.direction === 'transfer';
+  const isIncome = item.direction === 'income';
+  const isApproximate = item.scheduleType === 'approximate';
+  const isUrgent = dueInfo.status === 'overdue' || dueInfo.status === 'missed';
+  const isBusy = isPending && processingAction?.id === item.id;
 
   const handlePrev = () => {
     setCurrentIndex((prev) => (prev <= 0 ? dueItems.length - 1 : prev - 1));
@@ -82,14 +93,45 @@ export function DueScheduledCarousel({
   };
 
   const handleCreateNow = (target: ScheduledTransactionWithDetails) => {
-    setProcessingId(target.id);
+    setProcessingAction({ id: target.id, type: 'create' });
     startTransition(async () => {
       try {
         await postScheduledTransactionNow(target.id, getLocalTodayIso());
       } finally {
-        setProcessingId(null);
+        setProcessingAction(null);
       }
     });
+  };
+
+  const handleSkip = (target: ScheduledTransactionWithDetails) => {
+    setProcessingAction({ id: target.id, type: 'skip' });
+    startTransition(async () => {
+      try {
+        await advanceScheduledTransaction(target.id, getLocalTodayIso());
+      } finally {
+        setProcessingAction(null);
+      }
+    });
+  };
+
+  const renderAmount = () => {
+    if (isApproximate) {
+      if (item.amountCents === null) {
+        return (
+          <span className="text-zinc-500 dark:text-zinc-400 italic font-medium">
+            Variable
+          </span>
+        );
+      }
+      const formatted = isTransfer
+        ? formatCurrency(Math.abs(item.amountCents))
+        : formatCurrency(item.amountCents, { showSign: isIncome });
+      return `~${formatted}`;
+    }
+    const safeAmount = item.amountCents ?? 0;
+    return isTransfer
+      ? formatCurrency(Math.abs(safeAmount))
+      : formatCurrency(safeAmount, { showSign: isIncome });
   };
 
   return (
@@ -145,7 +187,7 @@ export function DueScheduledCarousel({
       {/* Active Carousel Card */}
       <div
         className={`relative overflow-hidden rounded-2xl border p-4 sm:p-5 shadow-xs transition-all ${
-          isOverdue
+          isUrgent
             ? 'border-rose-200/90 bg-gradient-to-br from-rose-50/50 via-white to-white dark:border-rose-900/50 dark:from-rose-950/25 dark:via-zinc-900 dark:to-zinc-900'
             : 'border-amber-200/90 bg-gradient-to-br from-amber-50/50 via-white to-white dark:border-amber-900/50 dark:from-amber-950/25 dark:via-zinc-900 dark:to-zinc-900'
         }`}
@@ -175,13 +217,25 @@ export function DueScheduledCarousel({
               <div className="flex items-center gap-2 flex-wrap">
                 <span
                   className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                    isOverdue
+                    isUrgent
                       ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/80 dark:text-rose-300'
                       : 'bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300'
                   }`}
                 >
                   <AlertCircle className="h-3 w-3" />
                   {dueInfo.label} ({item.nextDueDate})
+                </span>
+
+                <span
+                  className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                    item.scheduleType === 'deadline'
+                      ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
+                      : item.scheduleType === 'approximate'
+                      ? 'bg-violet-100 text-violet-700 dark:bg-violet-950/70 dark:text-violet-300'
+                      : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                  }`}
+                >
+                  {SCHEDULE_TYPE_LABELS[item.scheduleType]}
                 </span>
 
                 <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
@@ -238,37 +292,65 @@ export function DueScheduledCarousel({
                   : 'text-zinc-900 dark:text-zinc-100'
               }`}
             >
-              {isTransfer
-                ? formatCurrency(Math.abs(item.amountCents))
-                : formatCurrency(item.amountCents, { showSign: isIncome })}
+              {renderAmount()}
             </div>
 
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setConfiguringItem(item)}
-                disabled={isPending && processingId === item.id}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 shadow-2xs hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 transition-colors"
-                title="Open pre-filled modal to configure details before creating"
+                onClick={() => handleSkip(item)}
+                disabled={isBusy}
+                className="inline-flex items-center gap-1 rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-600 shadow-2xs hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700 transition-colors"
+                title="Skip this occurrence and advance to the next scheduled date"
               >
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-                <span>Configure</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleCreateNow(item)}
-                disabled={isPending && processingId === item.id}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs hover:bg-emerald-700 disabled:opacity-50 transition-colors"
-                title="Create transaction dated today and advance to next scheduled occurrence"
-              >
-                {isPending && processingId === item.id ? (
+                {isBusy && processingAction?.type === 'skip' ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <Check className="h-3.5 w-3.5" />
+                  <SkipForward className="h-3.5 w-3.5" />
                 )}
-                <span>Create</span>
+                <span>Skip</span>
               </button>
+
+              {isApproximate ? (
+                <button
+                  type="button"
+                  onClick={() => setConfiguringItem(item)}
+                  disabled={isBusy}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs hover:bg-emerald-700 disabled:opacity-50 transition-colors"
+                  title="Enter the actual bill amount to record this payment"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>Record</span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setConfiguringItem(item)}
+                    disabled={isBusy}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 shadow-2xs hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 transition-colors"
+                    title="Open pre-filled modal to configure details before creating"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    <span>Configure</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleCreateNow(item)}
+                    disabled={isBusy}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs hover:bg-emerald-700 disabled:opacity-50 transition-colors"
+                    title="Create transaction dated today and advance to next scheduled occurrence"
+                  >
+                    {isBusy && processingAction?.type === 'create' ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Check className="h-3.5 w-3.5" />
+                    )}
+                    <span>Create</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
