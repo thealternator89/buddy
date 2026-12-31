@@ -5,10 +5,12 @@ import {
   getCashflowReportData,
   getNetWorthReportData,
   getBudgetAdherenceReportData,
+  getSpendingReportData,
 } from '@/lib/actions/reports';
 import {
   ReportType,
   ReportFrequency,
+  SpendingGrouping,
   getPresetWindow,
   isValidIsoDate,
 } from '@/lib/utils/reports';
@@ -16,14 +18,20 @@ import { ReportsClientView } from '@/components/ReportsClientView';
 
 export const metadata = {
   title: 'Reports | Buddy',
-  description: 'Analyze incoming/outgoing cashflow, net worth trends, and budget adherence',
+  description:
+    'Analyze incoming/outgoing cashflow, net worth trends, budget adherence, and category spending',
 };
 
 interface PageProps {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }
 
-const VALID_REPORTS: ReportType[] = ['cashflow', 'net_worth', 'budget_adherence'];
+const VALID_REPORTS: ReportType[] = [
+  'cashflow',
+  'net_worth',
+  'budget_adherence',
+  'spending',
+];
 const VALID_FREQUENCIES: ReportFrequency[] = [
   'weekly',
   'fortnightly',
@@ -86,32 +94,60 @@ export default async function ReportsPage({ searchParams }: PageProps) {
     ? rawBudget
     : (meta.budgets[0]?.budgetId ?? '');
 
-  const [initialCashflowData, initialNetWorthData, initialBudgetAdherenceData] =
-    await Promise.all([
-      initialReport === 'cashflow'
-        ? getCashflowReportData({
-            startDate: initialStartDate,
-            endDate: initialEndDate,
-            frequency: initialFrequency,
-            accountId: initialAccountId || null,
-          })
-        : Promise.resolve(null),
-      initialReport === 'net_worth'
-        ? getNetWorthReportData({
-            startDate: initialStartDate,
-            endDate: initialEndDate,
-            frequency: initialFrequency,
-            accountId: initialAccountId || null,
-          })
-        : Promise.resolve(null),
-      initialReport === 'budget_adherence' && initialBudgetId
-        ? getBudgetAdherenceReportData({
-            startDate: initialStartDate,
-            endDate: initialEndDate,
-            budgetId: initialBudgetId,
-          })
-        : Promise.resolve(null),
-    ]);
+  const rawGrouping =
+    typeof resolvedParams.grouping === 'string' ? resolvedParams.grouping : undefined;
+  const initialGrouping: SpendingGrouping =
+    rawGrouping === 'direct' ? 'direct' : 'top_level';
+
+  const rawExclude =
+    typeof resolvedParams.exclude === 'string' ? resolvedParams.exclude : '';
+  const initialExcludedCategoryIds = Array.from(
+    new Set(
+      rawExclude
+        .split(',')
+        .map((id) => id.trim())
+        .filter(Boolean)
+    )
+  );
+
+  const [
+    initialCashflowData,
+    initialNetWorthData,
+    initialBudgetAdherenceData,
+    initialSpendingData,
+  ] = await Promise.all([
+    initialReport === 'cashflow'
+      ? getCashflowReportData({
+          startDate: initialStartDate,
+          endDate: initialEndDate,
+          frequency: initialFrequency,
+          accountId: initialAccountId || null,
+        })
+      : Promise.resolve(null),
+    initialReport === 'net_worth'
+      ? getNetWorthReportData({
+          startDate: initialStartDate,
+          endDate: initialEndDate,
+          frequency: initialFrequency,
+          accountId: initialAccountId || null,
+        })
+      : Promise.resolve(null),
+    initialReport === 'budget_adherence' && initialBudgetId
+      ? getBudgetAdherenceReportData({
+          startDate: initialStartDate,
+          endDate: initialEndDate,
+          budgetId: initialBudgetId,
+        })
+      : Promise.resolve(null),
+    initialReport === 'spending'
+      ? getSpendingReportData({
+          startDate: initialStartDate,
+          endDate: initialEndDate,
+          accountId: initialAccountId || null,
+          grouping: initialGrouping,
+        })
+      : Promise.resolve(null),
+  ]);
 
   return (
     <ReportsClientView
@@ -123,9 +159,12 @@ export default async function ReportsPage({ searchParams }: PageProps) {
       initialFrequency={initialFrequency}
       initialAccountId={initialAccountId}
       initialBudgetId={initialBudgetId}
+      initialGrouping={initialGrouping}
+      initialExcludedCategoryIds={initialExcludedCategoryIds}
       initialCashflowData={initialCashflowData}
       initialNetWorthData={initialNetWorthData}
       initialBudgetAdherenceData={initialBudgetAdherenceData}
+      initialSpendingData={initialSpendingData}
     />
   );
 }

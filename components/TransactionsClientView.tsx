@@ -27,6 +27,8 @@ interface TransactionsClientViewProps {
   selectedAccountId?: string;
   selectedCategoryId?: string;
   selectedCategoryIds?: string[];
+  uncategorized?: boolean;
+  exactCategory?: boolean;
   selectedPayeeId?: string;
   initialSearch?: string;
   startDate?: string;
@@ -43,6 +45,8 @@ export function TransactionsClientView({
   selectedAccountId,
   selectedCategoryId,
   selectedCategoryIds,
+  uncategorized,
+  exactCategory,
   selectedPayeeId,
   initialSearch,
   startDate,
@@ -214,6 +218,8 @@ export function TransactionsClientView({
         selectedAccountId={selectedAccountId}
         selectedCategoryId={selectedCategoryId}
         selectedCategoryIds={selectedCategoryIds}
+        uncategorized={uncategorized}
+        exactCategory={exactCategory}
         selectedPayeeId={selectedPayeeId}
         initialSearch={initialSearch}
         startDate={startDate}

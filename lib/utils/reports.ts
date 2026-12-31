@@ -1,9 +1,95 @@
 import { APP_CONFIG } from '@/lib/constants';
 import { getLocalTodayIso } from '@/lib/utils/scheduled';
 
-export type ReportType = 'cashflow' | 'net_worth' | 'budget_adherence';
+export type ReportType = 'cashflow' | 'net_worth' | 'budget_adherence' | 'spending';
 export type ReportFrequency = 'weekly' | 'fortnightly' | 'monthly' | 'quarterly' | 'yearly';
 export type DateWindowPreset = '3m' | '6m' | '12m' | 'ytd' | 'all' | 'custom';
+export type SpendingGrouping = 'top_level' | 'direct';
+
+export const UNCATEGORIZED_CATEGORY_ID = 'uncategorized';
+export const SPENDING_OTHER_SLICE_ID = '__other__';
+export const SPENDING_OTHER_THRESHOLD_PERCENT = 3;
+export const SPENDING_OTHER_MIN_INDIVIDUAL_SLICES = 8;
+
+export const SPENDING_CHART_COLORS = [
+  '#10b981', // emerald-500
+  '#3b82f6', // blue-500
+  '#f59e0b', // amber-500
+  '#f43f5e', // rose-500
+  '#8b5cf6', // violet-500
+  '#06b6d4', // cyan-500
+  '#ec4899', // pink-500
+  '#f97316', // orange-500
+  '#14b8a6', // teal-500
+  '#6366f1', // indigo-500
+  '#84cc16', // lime-500
+  '#a855f7', // purple-500
+] as const;
+
+export const SPENDING_UNCATEGORIZED_COLOR = '#64748b'; // slate-500
+export const SPENDING_OTHER_COLOR = '#94a3b8'; // slate-400
+
+export interface SpendingCategoryItem {
+  categoryId: string;
+  name: string;
+  fullPathName: string;
+  spentCents: number;
+  transactionCount: number;
+  isUncategorized: boolean;
+}
+
+export interface SpendingReportData {
+  grouping: SpendingGrouping;
+  startDate: string;
+  endDate: string;
+  totalSpentCents: number;
+  categories: SpendingCategoryItem[];
+}
+
+export interface SpendingPieSliceMember {
+  categoryId: string;
+  name: string;
+  fullPathName: string;
+  spentCents: number;
+  percent: number;
+  transactionCount: number;
+  isUncategorized: boolean;
+}
+
+export interface SpendingPieSlice {
+  id: string;
+  name: string;
+  fullPathName: string;
+  spentCents: number;
+  spentDollars: number;
+  percent: number;
+  transactionCount: number;
+  color: string;
+  isOther: boolean;
+  isUncategorized: boolean;
+  memberCategoryIds: string[];
+  members: SpendingPieSliceMember[];
+}
+
+export interface SpendingChecklistRow {
+  item: SpendingCategoryItem;
+  isExcluded: boolean;
+  isCollapsedIntoOther: boolean;
+  color: string;
+  displayColor: string;
+  percent: number | null;
+}
+
+export interface SpendingPieDerivedData {
+  slices: SpendingPieSlice[];
+  checklistRows: SpendingChecklistRow[];
+  allTotalSpentCents: number;
+  includedTotalSpentCents: number;
+  excludedTotalSpentCents: number;
+  includedCount: number;
+  totalCount: number;
+  collapsedCategoryIds: Set<string>;
+}
 
 export interface ReportPeriod {
   key: string;
@@ -382,4 +468,169 @@ export function generateReportPeriods(
       isClipped,
     };
   });
+}
+
+/**
+ * Derives pie chart slices (with automatic tiny-slice collapsing into "Other")
+ * and checklist rows with stable colors and recalculated percentages that sum to 100%.
+ */
+export function buildSpendingPieData(
+  categories: SpendingCategoryItem[],
+  excludedCategoryIds: ReadonlySet<string>
+): SpendingPieDerivedData {
+  const colorMap = new Map<string, string>();
+  let paletteIdx = 0;
+  let allTotalSpentCents = 0;
+  let includedTotalSpentCents = 0;
+  let excludedTotalSpentCents = 0;
+
+  const included: SpendingCategoryItem[] = [];
+
+  for (const cat of categories) {
+    if (cat.isUncategorized) {
+      colorMap.set(cat.categoryId, SPENDING_UNCATEGORIZED_COLOR);
+    } else {
+      colorMap.set(
+        cat.categoryId,
+        SPENDING_CHART_COLORS[paletteIdx % SPENDING_CHART_COLORS.length]
+      );
+      paletteIdx += 1;
+    }
+
+    allTotalSpentCents += cat.spentCents;
+    if (excludedCategoryIds.has(cat.categoryId)) {
+      excludedTotalSpentCents += cat.spentCents;
+    } else {
+      includedTotalSpentCents += cat.spentCents;
+      included.push(cat);
+    }
+  }
+
+  const percentMap = new Map<string, number>();
+  const major: SpendingCategoryItem[] = [];
+  const tiny: SpendingCategoryItem[] = [];
+
+  for (const cat of included) {
+    const pct =
+      includedTotalSpentCents > 0 ? (cat.spentCents / includedTotalSpentCents) * 100 : 0;
+    percentMap.set(cat.categoryId, pct);
+    if (pct >= SPENDING_OTHER_THRESHOLD_PERCENT) {
+      major.push(cat);
+    } else {
+      tiny.push(cat);
+    }
+  }
+
+  if (major.length === 0 && tiny.length > 0) {
+    const promotedCount = Math.min(SPENDING_OTHER_MIN_INDIVIDUAL_SLICES, tiny.length);
+    major.push(...tiny.splice(0, promotedCount));
+  }
+
+  const collapsedCategoryIds = new Set<string>();
+  const slices: SpendingPieSlice[] = [];
+
+  const toSlice = (cat: SpendingCategoryItem): SpendingPieSlice => {
+    const percent = percentMap.get(cat.categoryId) ?? 0;
+    return {
+      id: cat.categoryId,
+      name: cat.name,
+      fullPathName: cat.fullPathName,
+      spentCents: cat.spentCents,
+      spentDollars: cat.spentCents / 100,
+      percent,
+      transactionCount: cat.transactionCount,
+      color: colorMap.get(cat.categoryId) ?? SPENDING_UNCATEGORIZED_COLOR,
+      isOther: false,
+      isUncategorized: cat.isUncategorized,
+      memberCategoryIds: [cat.categoryId],
+      members: [
+        {
+          categoryId: cat.categoryId,
+          name: cat.name,
+          fullPathName: cat.fullPathName,
+          spentCents: cat.spentCents,
+          percent,
+          transactionCount: cat.transactionCount,
+          isUncategorized: cat.isUncategorized,
+        },
+      ],
+    };
+  };
+
+  if (tiny.length >= 2) {
+    for (const cat of major) {
+      slices.push(toSlice(cat));
+    }
+
+    let otherSpentCents = 0;
+    let otherTxCount = 0;
+    const otherMemberIds: string[] = [];
+    const otherMembers: SpendingPieSliceMember[] = [];
+
+    for (const cat of tiny) {
+      collapsedCategoryIds.add(cat.categoryId);
+      otherSpentCents += cat.spentCents;
+      otherTxCount += cat.transactionCount;
+      otherMemberIds.push(cat.categoryId);
+      otherMembers.push({
+        categoryId: cat.categoryId,
+        name: cat.name,
+        fullPathName: cat.fullPathName,
+        spentCents: cat.spentCents,
+        percent: percentMap.get(cat.categoryId) ?? 0,
+        transactionCount: cat.transactionCount,
+        isUncategorized: cat.isUncategorized,
+      });
+    }
+
+    slices.push({
+      id: SPENDING_OTHER_SLICE_ID,
+      name: 'Other',
+      fullPathName: 'Other',
+      spentCents: otherSpentCents,
+      spentDollars: otherSpentCents / 100,
+      percent:
+        includedTotalSpentCents > 0
+          ? (otherSpentCents / includedTotalSpentCents) * 100
+          : 0,
+      transactionCount: otherTxCount,
+      color: SPENDING_OTHER_COLOR,
+      isOther: true,
+      isUncategorized: false,
+      memberCategoryIds: otherMemberIds,
+      members: otherMembers,
+    });
+  } else {
+    for (const cat of major) {
+      slices.push(toSlice(cat));
+    }
+    for (const cat of tiny) {
+      slices.push(toSlice(cat));
+    }
+  }
+
+  const checklistRows: SpendingChecklistRow[] = categories.map((item) => {
+    const isExcluded = excludedCategoryIds.has(item.categoryId);
+    const isCollapsedIntoOther = !isExcluded && collapsedCategoryIds.has(item.categoryId);
+    const color = colorMap.get(item.categoryId) ?? SPENDING_UNCATEGORIZED_COLOR;
+    return {
+      item,
+      isExcluded,
+      isCollapsedIntoOther,
+      color,
+      displayColor: isCollapsedIntoOther ? SPENDING_OTHER_COLOR : color,
+      percent: isExcluded ? null : (percentMap.get(item.categoryId) ?? 0),
+    };
+  });
+
+  return {
+    slices,
+    checklistRows,
+    allTotalSpentCents,
+    includedTotalSpentCents,
+    excludedTotalSpentCents,
+    includedCount: included.length,
+    totalCount: categories.length,
+    collapsedCategoryIds,
+  };
 }

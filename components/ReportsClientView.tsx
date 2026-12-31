@@ -7,6 +7,7 @@ import {
   BarChart3,
   TrendingUp,
   PieChart,
+  Target,
   Loader2,
   ArrowRight,
   Calendar,
@@ -17,17 +18,23 @@ import {
   CashflowReportData,
   NetWorthReportData,
   BudgetAdherenceReportData,
+  SpendingReportData,
   CashflowPeriodPoint,
   NetWorthPeriodPoint,
   BudgetAdherencePeriodPoint,
   getCashflowReportData,
   getNetWorthReportData,
   getBudgetAdherenceReportData,
+  getSpendingReportData,
 } from '@/lib/actions/reports';
 import {
   ReportType,
   ReportFrequency,
   DateWindowPreset,
+  SpendingGrouping,
+  SpendingPieSlice,
+  SpendingCategoryItem,
+  UNCATEGORIZED_CATEGORY_ID,
   REPORT_FREQUENCY_OPTIONS,
   DATE_WINDOW_PRESETS,
   getPresetWindow,
@@ -38,6 +45,7 @@ import { AccountCombobox } from '@/components/AccountCombobox';
 import { CashflowChart } from '@/components/reports/CashflowChart';
 import { NetWorthChart } from '@/components/reports/NetWorthChart';
 import { BudgetAdherenceChart } from '@/components/reports/BudgetAdherenceChart';
+import { SpendingChart } from '@/components/reports/SpendingChart';
 import { cn } from '@/lib/utils';
 
 interface ReportsClientViewProps {
@@ -49,9 +57,12 @@ interface ReportsClientViewProps {
   initialFrequency: ReportFrequency;
   initialAccountId: string;
   initialBudgetId: string;
+  initialGrouping: SpendingGrouping;
+  initialExcludedCategoryIds: string[];
   initialCashflowData: CashflowReportData | null;
   initialNetWorthData: NetWorthReportData | null;
   initialBudgetAdherenceData: BudgetAdherenceReportData | null;
+  initialSpendingData: SpendingReportData | null;
 }
 
 const REPORT_TABS: {
@@ -61,7 +72,8 @@ const REPORT_TABS: {
 }[] = [
   { id: 'cashflow', label: 'Incoming / Outgoing', icon: BarChart3 },
   { id: 'net_worth', label: 'Net Worth', icon: TrendingUp },
-  { id: 'budget_adherence', label: 'Budget Adherence', icon: PieChart },
+  { id: 'budget_adherence', label: 'Budget Adherence', icon: Target },
+  { id: 'spending', label: 'Spending', icon: PieChart },
 ];
 
 export function ReportsClientView({
@@ -73,9 +85,12 @@ export function ReportsClientView({
   initialFrequency,
   initialAccountId,
   initialBudgetId,
+  initialGrouping,
+  initialExcludedCategoryIds,
   initialCashflowData,
   initialNetWorthData,
   initialBudgetAdherenceData,
+  initialSpendingData,
 }: ReportsClientViewProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -87,6 +102,11 @@ export function ReportsClientView({
   const [frequency, setFrequency] = useState<ReportFrequency>(initialFrequency);
   const [accountId, setAccountId] = useState(initialAccountId);
   const [budgetId, setBudgetId] = useState(initialBudgetId);
+  const [spendingGrouping, setSpendingGrouping] =
+    useState<SpendingGrouping>(initialGrouping);
+  const [excludedCategoryIds, setExcludedCategoryIds] = useState<string[]>(
+    initialExcludedCategoryIds
+  );
 
   const [cashflowData, setCashflowData] = useState<CashflowReportData | null>(
     initialCashflowData
@@ -96,6 +116,9 @@ export function ReportsClientView({
   );
   const [budgetAdherenceData, setBudgetAdherenceData] =
     useState<BudgetAdherenceReportData | null>(initialBudgetAdherenceData);
+  const [spendingData, setSpendingData] = useState<SpendingReportData | null>(
+    initialSpendingData
+  );
 
   const [activePreset, setActivePreset] = useState<DateWindowPreset>(() =>
     detectMatchingPreset(initialStartDate, initialEndDate, todayStr, {
@@ -127,6 +150,43 @@ export function ReportsClientView({
     return { ungrouped, groups: Array.from(groupsMap.values()) };
   }, [meta.budgets]);
 
+  const buildReportUrl = (next?: {
+    report?: ReportType;
+    start?: string;
+    end?: string;
+    frequency?: ReportFrequency;
+    account?: string;
+    budget?: string;
+    grouping?: SpendingGrouping;
+    exclude?: string[];
+  }) => {
+    const targetReport = next?.report ?? activeReport;
+    const targetStart = next?.start ?? startDate;
+    const targetEnd = next?.end ?? endDate;
+    const targetFrequency = next?.frequency ?? frequency;
+    const targetAccount = next?.account ?? accountId;
+    const targetBudget = next?.budget ?? budgetId;
+    const targetGrouping = next?.grouping ?? spendingGrouping;
+    const targetExclude = next?.exclude ?? excludedCategoryIds;
+
+    const params = new URLSearchParams();
+    params.set('report', targetReport);
+    params.set('start', targetStart);
+    params.set('end', targetEnd);
+    if (targetReport === 'cashflow' || targetReport === 'net_worth') {
+      params.set('frequency', targetFrequency);
+      if (targetAccount) params.set('account', targetAccount);
+    } else if (targetReport === 'spending') {
+      if (targetAccount) params.set('account', targetAccount);
+      if (targetGrouping === 'direct') params.set('grouping', 'direct');
+      if (targetExclude.length > 0) params.set('exclude', targetExclude.join(','));
+    } else if (targetBudget) {
+      params.set('budget', targetBudget);
+    }
+
+    return `/reports?${params.toString()}`;
+  };
+
   const syncUrlAndFetch = (next: {
     report?: ReportType;
     start?: string;
@@ -134,6 +194,8 @@ export function ReportsClientView({
     frequency?: ReportFrequency;
     account?: string;
     budget?: string;
+    grouping?: SpendingGrouping;
+    exclude?: string[];
   }) => {
     const targetReport = next.report ?? activeReport;
     const targetStart = next.start ?? startDate;
@@ -141,19 +203,9 @@ export function ReportsClientView({
     const targetFrequency = next.frequency ?? frequency;
     const targetAccount = next.account ?? accountId;
     const targetBudget = next.budget ?? budgetId;
+    const targetGrouping = next.grouping ?? spendingGrouping;
 
-    const params = new URLSearchParams();
-    params.set('report', targetReport);
-    params.set('start', targetStart);
-    params.set('end', targetEnd);
-    if (targetReport !== 'budget_adherence') {
-      params.set('frequency', targetFrequency);
-      if (targetAccount) params.set('account', targetAccount);
-    } else if (targetBudget) {
-      params.set('budget', targetBudget);
-    }
-
-    router.replace(`/reports?${params.toString()}`, { scroll: false });
+    router.replace(buildReportUrl(next), { scroll: false });
 
     const seq = ++requestSeqRef.current;
     startTransition(async () => {
@@ -176,6 +228,16 @@ export function ReportsClientView({
         });
         if (seq === requestSeqRef.current) {
           setNetWorthData(res);
+        }
+      } else if (targetReport === 'spending') {
+        const res = await getSpendingReportData({
+          startDate: targetStart,
+          endDate: targetEnd,
+          accountId: targetAccount || null,
+          grouping: targetGrouping,
+        });
+        if (seq === requestSeqRef.current) {
+          setSpendingData(res);
         }
       } else {
         if (!targetBudget) {
@@ -259,6 +321,36 @@ export function ReportsClientView({
     syncUrlAndFetch({ budget: val });
   };
 
+  const handleSpendingGroupingChange = (nextGrouping: SpendingGrouping) => {
+    if (nextGrouping === spendingGrouping) return;
+    setSpendingGrouping(nextGrouping);
+    setExcludedCategoryIds([]);
+    syncUrlAndFetch({ grouping: nextGrouping, exclude: [] });
+  };
+
+  const updateExcludedCategoriesInUrl = (nextExclude: string[]) => {
+    setExcludedCategoryIds(nextExclude);
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', buildReportUrl({ exclude: nextExclude }));
+    }
+  };
+
+  const handleToggleExcludedCategory = (categoryId: string) => {
+    const nextExclude = excludedCategoryIds.includes(categoryId)
+      ? excludedCategoryIds.filter((id) => id !== categoryId)
+      : [...excludedCategoryIds, categoryId];
+    updateExcludedCategoriesInUrl(nextExclude);
+  };
+
+  const handleSelectAllCategories = () => {
+    updateExcludedCategoriesInUrl([]);
+  };
+
+  const handleExcludeAllCategories = () => {
+    const allIds = (spendingData?.categories ?? []).map((c) => c.categoryId);
+    updateExcludedCategoriesInUrl(allIds);
+  };
+
   const handleSelectCashflowOrNetWorthPeriod = (
     period: CashflowPeriodPoint | NetWorthPeriodPoint
   ) => {
@@ -284,6 +376,40 @@ export function ReportsClientView({
     router.push(`/transactions?${params.toString()}`);
   };
 
+  const navigateToSpendingTransactions = (categoryIds: string[]) => {
+    const params = new URLSearchParams();
+    params.set('startDate', startDate);
+    params.set('endDate', endDate);
+    if (accountId) {
+      params.set('account', accountId);
+    }
+
+    const includesUncategorized = categoryIds.includes(UNCATEGORIZED_CATEGORY_ID);
+    const categorizedIds = categoryIds.filter((id) => id !== UNCATEGORIZED_CATEGORY_ID);
+
+    if (categorizedIds.length === 1) {
+      params.set('category', categorizedIds[0]);
+    } else if (categorizedIds.length > 1) {
+      params.set('categories', categorizedIds.join(','));
+    }
+    if (includesUncategorized) {
+      params.set('uncategorized', '1');
+    }
+    if (spendingGrouping === 'direct' && categorizedIds.length > 0) {
+      params.set('exactCategory', '1');
+    }
+
+    router.push(`/transactions?${params.toString()}`);
+  };
+
+  const handleSelectSpendingSlice = (slice: SpendingPieSlice) => {
+    navigateToSpendingTransactions(slice.memberCategoryIds);
+  };
+
+  const handleSelectSpendingCategory = (item: SpendingCategoryItem) => {
+    navigateToSpendingTransactions([item.categoryId]);
+  };
+
   const activeTitle =
     REPORT_TABS.find((t) => t.id === activeReport)?.label ?? 'Report';
 
@@ -296,7 +422,7 @@ export function ReportsClientView({
             Reports
           </h1>
           <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
-            Analyze cashflow, net worth trends, and budget adherence over time
+            Analyze cashflow, net worth trends, budget adherence, and category spending over time
           </p>
         </div>
 
@@ -390,7 +516,7 @@ export function ReportsClientView({
 
         {/* Report-specific secondary controls */}
         <div className="flex flex-wrap items-center gap-3 pt-3 border-t border-zinc-100 dark:border-zinc-800">
-          {activeReport !== 'budget_adherence' ? (
+          {activeReport === 'cashflow' || activeReport === 'net_worth' ? (
             <>
               <div className="flex items-center gap-2">
                 <label
@@ -413,6 +539,54 @@ export function ReportsClientView({
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div className="flex items-center gap-2 min-w-[200px] sm:w-64">
+                <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 shrink-0">
+                  Account
+                </span>
+                <AccountCombobox
+                  accounts={meta.accounts}
+                  value={accountId}
+                  onChange={handleAccountChange}
+                  allLabel="All Accounts"
+                  searchPlaceholder="Filter accounts..."
+                  className="flex-1"
+                />
+              </div>
+            </>
+          ) : activeReport === 'spending' ? (
+            <>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                  Grouping
+                </span>
+                <div className="inline-flex rounded-xl bg-zinc-100 p-0.5 border border-zinc-200 dark:bg-zinc-950 dark:border-zinc-800">
+                  <button
+                    type="button"
+                    onClick={() => handleSpendingGroupingChange('top_level')}
+                    className={cn(
+                      'rounded-lg px-2.5 py-1 text-xs font-semibold transition-all',
+                      spendingGrouping === 'top_level'
+                        ? 'bg-white text-zinc-900 shadow-2xs dark:bg-zinc-800 dark:text-zinc-50'
+                        : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+                    )}
+                  >
+                    Top-level
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSpendingGroupingChange('direct')}
+                    className={cn(
+                      'rounded-lg px-2.5 py-1 text-xs font-semibold transition-all',
+                      spendingGrouping === 'direct'
+                        ? 'bg-white text-zinc-900 shadow-2xs dark:bg-zinc-800 dark:text-zinc-50'
+                        : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+                    )}
+                  >
+                    Direct
+                  </button>
+                </div>
               </div>
 
               <div className="flex items-center gap-2 min-w-[200px] sm:w-64">
@@ -492,6 +666,10 @@ export function ReportsClientView({
                 (selectedBudget
                   ? `Comparing period spending against ${selectedBudget.name} target.`
                   : 'Create an active budget to track adherence over time.')}
+              {activeReport === 'spending' &&
+                (accountId
+                  ? 'Net spending breakdown by category for the selected account (transfers excluded). Uncheck categories to recalculate percentages.'
+                  : 'Net spending breakdown by category across net-worth accounts (transfers excluded). Uncheck categories to recalculate percentages.')}
             </p>
           </div>
           {isPending && (
@@ -520,7 +698,7 @@ export function ReportsClientView({
           {activeReport === 'budget_adherence' &&
             (meta.budgets.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-[340px] sm:h-[400px] rounded-xl border border-dashed border-zinc-200 dark:border-zinc-800 text-center px-4">
-                <PieChart className="h-8 w-8 text-zinc-400 mb-3" />
+                <Target className="h-8 w-8 text-zinc-400 mb-3" />
                 <p className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
                   No active budgets yet
                 </p>
@@ -542,6 +720,18 @@ export function ReportsClientView({
                 onSelectPeriod={handleSelectBudgetPeriod}
               />
             ))}
+
+          {activeReport === 'spending' && (
+            <SpendingChart
+              data={spendingData}
+              excludedCategoryIds={excludedCategoryIds}
+              onToggleCategory={handleToggleExcludedCategory}
+              onSelectAll={handleSelectAllCategories}
+              onExcludeAll={handleExcludeAllCategories}
+              onSelectSlice={handleSelectSpendingSlice}
+              onSelectCategoryRow={handleSelectSpendingCategory}
+            />
+          )}
         </div>
       </div>
     </div>

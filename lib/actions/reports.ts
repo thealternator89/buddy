@@ -19,8 +19,14 @@ import {
   isValidIsoDate,
   ReportFrequency,
   ReportPeriod,
+  SpendingGrouping,
+  SpendingCategoryItem,
+  SpendingReportData,
+  UNCATEGORIZED_CATEGORY_ID,
 } from '@/lib/utils/reports';
-import { and, asc, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, lt, lte, sql } from 'drizzle-orm';
+
+export type { SpendingGrouping, SpendingCategoryItem, SpendingReportData };
 
 export interface ReportBudgetOption {
   budgetId: string;
@@ -600,5 +606,174 @@ export async function getBudgetAdherenceReportData(params: {
     frequency: activeFrequency,
     frequencyChangeDate,
     periods: resultPeriods,
+  };
+}
+
+export async function getSpendingReportData(params: {
+  startDate: string;
+  endDate: string;
+  accountId?: string | null;
+  grouping?: SpendingGrouping;
+}): Promise<SpendingReportData> {
+  const user = await requireUser();
+  const { startDate, endDate, accountId } = params;
+  const grouping: SpendingGrouping = params.grouping === 'direct' ? 'direct' : 'top_level';
+
+  const emptyResult: SpendingReportData = {
+    grouping,
+    startDate,
+    endDate,
+    totalSpentCents: 0,
+    categories: [],
+  };
+
+  if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate) || startDate > endDate) {
+    return emptyResult;
+  }
+
+  const userAccounts = await db
+    .select({
+      id: accounts.id,
+      excludeFromNetWorth: accounts.excludeFromNetWorth,
+    })
+    .from(accounts)
+    .where(and(eq(accounts.userId, user.id), eq(accounts.isArchived, false)));
+
+  const includedAccountIds = new Set<string>();
+  if (accountId) {
+    if (!userAccounts.some((a) => a.id === accountId)) {
+      return emptyResult;
+    }
+    includedAccountIds.add(accountId);
+  } else {
+    for (const acc of userAccounts) {
+      if (!acc.excludeFromNetWorth) {
+        includedAccountIds.add(acc.id);
+      }
+    }
+  }
+
+  if (includedAccountIds.size === 0) {
+    return emptyResult;
+  }
+
+  const [txRows, allUserCategories] = await Promise.all([
+    db
+      .select({
+        categoryId: transactions.categoryId,
+        amountCents: transactions.amountCents,
+      })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.userId, user.id),
+          inArray(transactions.accountId, Array.from(includedAccountIds)),
+          gte(transactions.date, startDate),
+          lte(transactions.date, endDate),
+          isNull(transactions.transferId)
+        )
+      ),
+    db
+      .select({
+        id: categories.id,
+        name: categories.name,
+        parentId: categories.parentId,
+      })
+      .from(categories)
+      .where(eq(categories.userId, user.id)),
+  ]);
+
+  const categoryById = new Map<string, { id: string; name: string; parentId: string | null }>();
+  for (const c of allUserCategories) {
+    categoryById.set(c.id, c);
+  }
+
+  const rootCategoryById = new Map<string, { id: string; name: string; parentId: string | null }>();
+  const fullPathById = new Map<string, string>();
+
+  for (const c of allUserCategories) {
+    const parts: string[] = [c.name];
+    let curr = c;
+    const visited = new Set<string>([c.id]);
+
+    while (curr.parentId && categoryById.has(curr.parentId) && !visited.has(curr.parentId)) {
+      visited.add(curr.parentId);
+      const parent = categoryById.get(curr.parentId)!;
+      parts.unshift(parent.name);
+      curr = parent;
+    }
+
+    rootCategoryById.set(c.id, curr);
+    fullPathById.set(c.id, parts.join(' > '));
+  }
+
+  const bucketStats = new Map<string, { signedSum: number; transactionCount: number }>();
+  let uncategorizedSpentCents = 0;
+  let uncategorizedTxCount = 0;
+
+  for (const tx of txRows) {
+    if (tx.categoryId && categoryById.has(tx.categoryId)) {
+      const bucketId =
+        grouping === 'top_level' ? rootCategoryById.get(tx.categoryId)!.id : tx.categoryId;
+      const existing = bucketStats.get(bucketId);
+      if (existing) {
+        existing.signedSum += tx.amountCents;
+        existing.transactionCount += 1;
+      } else {
+        bucketStats.set(bucketId, { signedSum: tx.amountCents, transactionCount: 1 });
+      }
+    } else if (tx.amountCents < 0) {
+      uncategorizedSpentCents += Math.abs(tx.amountCents);
+      uncategorizedTxCount += 1;
+    }
+  }
+
+  const items: SpendingCategoryItem[] = [];
+  let totalSpentCents = 0;
+
+  for (const [bucketId, stats] of bucketStats.entries()) {
+    const spentCents = Math.max(0, -stats.signedSum);
+    if (spentCents <= 0) continue;
+
+    const cat = categoryById.get(bucketId)!;
+    const name = cat.name;
+    const fullPathName =
+      grouping === 'top_level' ? cat.name : (fullPathById.get(bucketId) ?? cat.name);
+
+    items.push({
+      categoryId: bucketId,
+      name,
+      fullPathName,
+      spentCents,
+      transactionCount: stats.transactionCount,
+      isUncategorized: false,
+    });
+    totalSpentCents += spentCents;
+  }
+
+  if (uncategorizedSpentCents > 0) {
+    items.push({
+      categoryId: UNCATEGORIZED_CATEGORY_ID,
+      name: 'Uncategorized',
+      fullPathName: 'Uncategorized',
+      spentCents: uncategorizedSpentCents,
+      transactionCount: uncategorizedTxCount,
+      isUncategorized: true,
+    });
+    totalSpentCents += uncategorizedSpentCents;
+  }
+
+  items.sort(
+    (a, b) =>
+      b.spentCents - a.spentCents ||
+      a.fullPathName.localeCompare(b.fullPathName, undefined, { sensitivity: 'base' })
+  );
+
+  return {
+    grouping,
+    startDate,
+    endDate,
+    totalSpentCents,
+    categories: items,
   };
 }

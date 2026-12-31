@@ -64,6 +64,8 @@ interface TransactionTableProps {
   selectedAccountId?: string;
   selectedCategoryId?: string;
   selectedCategoryIds?: string[];
+  uncategorized?: boolean;
+  exactCategory?: boolean;
   selectedPayeeId?: string;
   initialSearch?: string;
   startDate?: string;
@@ -80,6 +82,8 @@ export function TransactionTable({
   selectedAccountId,
   selectedCategoryId,
   selectedCategoryIds,
+  uncategorized,
+  exactCategory,
   selectedPayeeId,
   initialSearch,
   startDate,
@@ -122,6 +126,8 @@ export function TransactionTable({
     account?: string;
     category?: string;
     categories?: string;
+    uncategorized?: boolean;
+    exactCategory?: boolean;
     payee?: string;
     search?: string;
     startDate?: string;
@@ -134,6 +140,14 @@ export function TransactionTable({
     const targetAccount = updates.account !== undefined ? updates.account : (currentParams.get('account') || '');
     const targetCategory = updates.category !== undefined ? updates.category : (currentParams.get('category') || '');
     const targetCategories = updates.categories !== undefined ? updates.categories : (currentParams.get('categories') || '');
+    const targetUncategorized =
+      updates.uncategorized !== undefined
+        ? updates.uncategorized
+        : currentParams.get('uncategorized') === '1';
+    const targetExactCategory =
+      updates.exactCategory !== undefined
+        ? updates.exactCategory
+        : currentParams.get('exactCategory') === '1';
     const targetPayee = updates.payee !== undefined ? updates.payee : (currentParams.get('payee') || '');
     const targetSearch = updates.search !== undefined ? updates.search : (currentParams.get('search') || '');
     const targetStartDate = updates.startDate !== undefined ? updates.startDate : (currentParams.get('startDate') || '');
@@ -146,6 +160,8 @@ export function TransactionTable({
     if (targetAccount) newParams.set('account', targetAccount);
     if (targetCategory) newParams.set('category', targetCategory);
     if (targetCategories) newParams.set('categories', targetCategories);
+    if (targetUncategorized) newParams.set('uncategorized', '1');
+    if (targetExactCategory) newParams.set('exactCategory', '1');
     if (targetPayee) newParams.set('payee', targetPayee);
     if (targetSearch.trim()) newParams.set('search', targetSearch.trim());
     if (targetStartDate) newParams.set('startDate', targetStartDate);
@@ -186,7 +202,13 @@ export function TransactionTable({
 
   const handleCategoryChange = (val: string) => {
     setFilterCategory(val);
-    updateQuery({ category: val, categories: '', page: 1 });
+    updateQuery({
+      category: val,
+      categories: '',
+      uncategorized: false,
+      exactCategory: false,
+      page: 1,
+    });
   };
 
   const handlePayeeChange = (val: string) => {
@@ -344,6 +366,8 @@ export function TransactionTable({
             startDate ||
             endDate ||
             (selectedCategoryIds && selectedCategoryIds.length > 0) ||
+            uncategorized ||
+            exactCategory ||
             budgetOnly) && (
             <button
               onClick={handleReset}
@@ -355,7 +379,12 @@ export function TransactionTable({
         </div>
       </div>
 
-      {(startDate || endDate || (selectedCategoryIds && selectedCategoryIds.length > 0) || budgetOnly) && (
+      {(startDate ||
+        endDate ||
+        (selectedCategoryIds && selectedCategoryIds.length > 0) ||
+        uncategorized ||
+        exactCategory ||
+        budgetOnly) && (
         <div className="flex flex-wrap items-center gap-2">
           {(startDate || endDate) && (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/70">
@@ -393,6 +422,35 @@ export function TransactionTable({
                 onClick={() => updateQuery({ categories: '', page: 1 })}
                 className="ml-0.5 rounded-full p-0.5 hover:bg-zinc-200 dark:hover:bg-zinc-700"
                 title="Clear category filter"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          )}
+
+          {uncategorized && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-800 border border-slate-200 dark:bg-slate-800/80 dark:text-slate-200 dark:border-slate-700">
+              <Tag className="h-3 w-3 shrink-0 text-slate-500 dark:text-slate-400" />
+              <span>Uncategorized</span>
+              <button
+                type="button"
+                onClick={() => updateQuery({ uncategorized: false, page: 1 })}
+                className="ml-0.5 rounded-full p-0.5 hover:bg-slate-200 dark:hover:bg-slate-700"
+                title="Clear uncategorized filter"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </span>
+          )}
+
+          {exactCategory && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-3 py-1 text-xs font-medium text-zinc-700 border border-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:border-zinc-700">
+              <span>Direct category only</span>
+              <button
+                type="button"
+                onClick={() => updateQuery({ exactCategory: false, page: 1 })}
+                className="ml-0.5 rounded-full p-0.5 hover:bg-zinc-200 dark:hover:bg-zinc-700"
+                title="Include subcategories"
               >
                 <X className="h-3 w-3" />
               </button>

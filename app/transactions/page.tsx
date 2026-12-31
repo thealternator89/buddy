@@ -35,6 +35,8 @@ export default async function TransactionsPage({ searchParams }: PageProps) {
       ? resolvedParams.endDate
       : undefined;
   const budgetOnly = resolvedParams.budgetOnly === '1';
+  const uncategorized = resolvedParams.uncategorized === '1';
+  const exactCategory = resolvedParams.exactCategory === '1';
   const pageParam = typeof resolvedParams.page === 'string' ? parseInt(resolvedParams.page, 10) : 1;
   const page = isNaN(pageParam) || pageParam < 1 ? 1 : pageParam;
   const pageSize = 100;
@@ -44,6 +46,8 @@ export default async function TransactionsPage({ searchParams }: PageProps) {
       accountId,
       categoryId,
       categoryIds: selectedCategoryIds && selectedCategoryIds.length > 0 ? selectedCategoryIds : undefined,
+      uncategorized,
+      exactCategory,
       payeeId,
       startDate,
       endDate,
@@ -67,6 +71,8 @@ export default async function TransactionsPage({ searchParams }: PageProps) {
       selectedAccountId={accountId}
       selectedCategoryId={categoryId}
       selectedCategoryIds={selectedCategoryIds}
+      uncategorized={uncategorized}
+      exactCategory={exactCategory}
       selectedPayeeId={payeeId}
       initialSearch={search}
       startDate={startDate}

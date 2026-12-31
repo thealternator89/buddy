@@ -14,7 +14,7 @@ import { getOrCreatePayee } from './payees';
 import { getCategorySubtreeIds } from './categories';
 import { resolvePayeeCategory, RuleOperator } from '@/lib/payee-rules';
 import { calculateNextDueDate, ScheduledFrequency } from '@/lib/utils/scheduled';
-import { and, asc, desc, eq, gte, ilike, inArray, lte, or, sql, SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ilike, inArray, isNull, lte, or, sql, SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { revalidatePath } from 'next/cache';
 import crypto from 'crypto';
@@ -51,6 +51,8 @@ export interface TransactionFilters {
   accountId?: string;
   categoryId?: string;
   categoryIds?: string[];
+  uncategorized?: boolean;
+  exactCategory?: boolean;
   payeeId?: string;
   startDate?: string;
   endDate?: string;
@@ -81,24 +83,40 @@ export async function getPaginatedTransactions(
   if (filters.accountId) {
     conditions.push(eq(transactions.accountId, filters.accountId));
   }
+  let targetCategoryIds: string[] = [];
   if (filters.categoryIds && filters.categoryIds.length > 0) {
-    const subtreeLists = await Promise.all(
-      filters.categoryIds.map((catId) => getCategorySubtreeIds(catId))
-    );
-    const unionIds = new Set<string>();
-    for (const list of subtreeLists) {
-      for (const id of list) {
-        unionIds.add(id);
+    if (filters.exactCategory) {
+      targetCategoryIds = filters.categoryIds;
+    } else {
+      const subtreeLists = await Promise.all(
+        filters.categoryIds.map((catId) => getCategorySubtreeIds(catId))
+      );
+      const unionIds = new Set<string>();
+      for (const list of subtreeLists) {
+        for (const id of list) {
+          unionIds.add(id);
+        }
       }
-    }
-    if (unionIds.size > 0) {
-      conditions.push(inArray(transactions.categoryId, Array.from(unionIds)));
+      targetCategoryIds = Array.from(unionIds);
     }
   } else if (filters.categoryId) {
-    const subtreeIds = await getCategorySubtreeIds(filters.categoryId);
-    if (subtreeIds.length > 0) {
-      conditions.push(inArray(transactions.categoryId, subtreeIds));
+    if (filters.exactCategory) {
+      targetCategoryIds = [filters.categoryId];
+    } else {
+      targetCategoryIds = await getCategorySubtreeIds(filters.categoryId);
     }
+  }
+
+  const uncategorizedCond = and(
+    isNull(transactions.categoryId),
+    isNull(transactions.transferId)
+  );
+  if (targetCategoryIds.length > 0 && filters.uncategorized) {
+    conditions.push(or(inArray(transactions.categoryId, targetCategoryIds), uncategorizedCond));
+  } else if (targetCategoryIds.length > 0) {
+    conditions.push(inArray(transactions.categoryId, targetCategoryIds));
+  } else if (filters.uncategorized) {
+    conditions.push(uncategorizedCond);
   }
   if (filters.payeeId) {
     conditions.push(eq(transactions.payeeId, filters.payeeId));
