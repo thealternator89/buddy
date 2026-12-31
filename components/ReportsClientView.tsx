@@ -6,6 +6,7 @@ import Link from 'next/link';
 import {
   BarChart3,
   TrendingUp,
+  CalendarRange,
   PieChart,
   Target,
   Loader2,
@@ -17,6 +18,7 @@ import {
   ReportBudgetOption,
   CashflowReportData,
   NetWorthReportData,
+  NetWorthForecastReportData,
   BudgetAdherenceReportData,
   SpendingReportData,
   CashflowPeriodPoint,
@@ -24,6 +26,7 @@ import {
   BudgetAdherencePeriodPoint,
   getCashflowReportData,
   getNetWorthReportData,
+  getNetWorthForecastReportData,
   getBudgetAdherenceReportData,
   getSpendingReportData,
 } from '@/lib/actions/reports';
@@ -31,19 +34,24 @@ import {
   ReportType,
   ReportFrequency,
   DateWindowPreset,
+  ForecastHorizon,
   SpendingGrouping,
   SpendingPieSlice,
   SpendingCategoryItem,
   UNCATEGORIZED_CATEGORY_ID,
   REPORT_FREQUENCY_OPTIONS,
   DATE_WINDOW_PRESETS,
+  FORECAST_HORIZON_OPTIONS,
   getPresetWindow,
   detectMatchingPreset,
+  getForecastTargetDate,
+  formatIsoDateMedium,
 } from '@/lib/utils/reports';
 import { BUDGET_FREQUENCY_LABELS } from '@/lib/utils/budget';
 import { AccountCombobox } from '@/components/AccountCombobox';
 import { CashflowChart } from '@/components/reports/CashflowChart';
 import { NetWorthChart } from '@/components/reports/NetWorthChart';
+import { NetWorthForecastChart } from '@/components/reports/NetWorthForecastChart';
 import { BudgetAdherenceChart } from '@/components/reports/BudgetAdherenceChart';
 import { SpendingChart } from '@/components/reports/SpendingChart';
 import { cn } from '@/lib/utils';
@@ -55,12 +63,14 @@ interface ReportsClientViewProps {
   initialStartDate: string;
   initialEndDate: string;
   initialFrequency: ReportFrequency;
+  initialHorizon: ForecastHorizon;
   initialAccountId: string;
   initialBudgetId: string;
   initialGrouping: SpendingGrouping;
   initialExcludedCategoryIds: string[];
   initialCashflowData: CashflowReportData | null;
   initialNetWorthData: NetWorthReportData | null;
+  initialNetWorthForecastData: NetWorthForecastReportData | null;
   initialBudgetAdherenceData: BudgetAdherenceReportData | null;
   initialSpendingData: SpendingReportData | null;
 }
@@ -68,10 +78,17 @@ interface ReportsClientViewProps {
 const REPORT_TABS: {
   id: ReportType;
   label: string;
+  title?: string;
   icon: typeof BarChart3;
 }[] = [
   { id: 'cashflow', label: 'Incoming / Outgoing', icon: BarChart3 },
   { id: 'net_worth', label: 'Net Worth', icon: TrendingUp },
+  {
+    id: 'net_worth_forecast',
+    label: 'Forecast',
+    title: 'Net Worth Forecast',
+    icon: CalendarRange,
+  },
   { id: 'budget_adherence', label: 'Budget Adherence', icon: Target },
   { id: 'spending', label: 'Spending', icon: PieChart },
 ];
@@ -83,12 +100,14 @@ export function ReportsClientView({
   initialStartDate,
   initialEndDate,
   initialFrequency,
+  initialHorizon,
   initialAccountId,
   initialBudgetId,
   initialGrouping,
   initialExcludedCategoryIds,
   initialCashflowData,
   initialNetWorthData,
+  initialNetWorthForecastData,
   initialBudgetAdherenceData,
   initialSpendingData,
 }: ReportsClientViewProps) {
@@ -100,6 +119,7 @@ export function ReportsClientView({
   const [startDate, setStartDate] = useState(initialStartDate);
   const [endDate, setEndDate] = useState(initialEndDate);
   const [frequency, setFrequency] = useState<ReportFrequency>(initialFrequency);
+  const [horizon, setHorizon] = useState<ForecastHorizon>(initialHorizon);
   const [accountId, setAccountId] = useState(initialAccountId);
   const [budgetId, setBudgetId] = useState(initialBudgetId);
   const [spendingGrouping, setSpendingGrouping] =
@@ -114,6 +134,8 @@ export function ReportsClientView({
   const [netWorthData, setNetWorthData] = useState<NetWorthReportData | null>(
     initialNetWorthData
   );
+  const [netWorthForecastData, setNetWorthForecastData] =
+    useState<NetWorthForecastReportData | null>(initialNetWorthForecastData);
   const [budgetAdherenceData, setBudgetAdherenceData] =
     useState<BudgetAdherenceReportData | null>(initialBudgetAdherenceData);
   const [spendingData, setSpendingData] = useState<SpendingReportData | null>(
@@ -155,6 +177,7 @@ export function ReportsClientView({
     start?: string;
     end?: string;
     frequency?: ReportFrequency;
+    horizon?: ForecastHorizon;
     account?: string;
     budget?: string;
     grouping?: SpendingGrouping;
@@ -164,6 +187,7 @@ export function ReportsClientView({
     const targetStart = next?.start ?? startDate;
     const targetEnd = next?.end ?? endDate;
     const targetFrequency = next?.frequency ?? frequency;
+    const targetHorizon = next?.horizon ?? horizon;
     const targetAccount = next?.account ?? accountId;
     const targetBudget = next?.budget ?? budgetId;
     const targetGrouping = next?.grouping ?? spendingGrouping;
@@ -171,6 +195,13 @@ export function ReportsClientView({
 
     const params = new URLSearchParams();
     params.set('report', targetReport);
+    if (targetReport === 'net_worth_forecast') {
+      params.set('horizon', targetHorizon);
+      params.set('frequency', targetFrequency);
+      if (targetAccount) params.set('account', targetAccount);
+      return `/reports?${params.toString()}`;
+    }
+
     params.set('start', targetStart);
     params.set('end', targetEnd);
     if (targetReport === 'cashflow' || targetReport === 'net_worth') {
@@ -192,6 +223,7 @@ export function ReportsClientView({
     start?: string;
     end?: string;
     frequency?: ReportFrequency;
+    horizon?: ForecastHorizon;
     account?: string;
     budget?: string;
     grouping?: SpendingGrouping;
@@ -201,6 +233,7 @@ export function ReportsClientView({
     const targetStart = next.start ?? startDate;
     const targetEnd = next.end ?? endDate;
     const targetFrequency = next.frequency ?? frequency;
+    const targetHorizon = next.horizon ?? horizon;
     const targetAccount = next.account ?? accountId;
     const targetBudget = next.budget ?? budgetId;
     const targetGrouping = next.grouping ?? spendingGrouping;
@@ -228,6 +261,15 @@ export function ReportsClientView({
         });
         if (seq === requestSeqRef.current) {
           setNetWorthData(res);
+        }
+      } else if (targetReport === 'net_worth_forecast') {
+        const res = await getNetWorthForecastReportData({
+          horizon: targetHorizon,
+          frequency: targetFrequency,
+          accountId: targetAccount || null,
+        });
+        if (seq === requestSeqRef.current) {
+          setNetWorthForecastData(res);
         }
       } else if (targetReport === 'spending') {
         const res = await getSpendingReportData({
@@ -309,6 +351,11 @@ export function ReportsClientView({
   const handleFrequencyChange = (val: ReportFrequency) => {
     setFrequency(val);
     syncUrlAndFetch({ frequency: val });
+  };
+
+  const handleHorizonChange = (nextHorizon: ForecastHorizon) => {
+    setHorizon(nextHorizon);
+    syncUrlAndFetch({ horizon: nextHorizon });
   };
 
   const handleAccountChange = (val: string) => {
@@ -410,8 +457,9 @@ export function ReportsClientView({
     navigateToSpendingTransactions([item.categoryId]);
   };
 
-  const activeTitle =
-    REPORT_TABS.find((t) => t.id === activeReport)?.label ?? 'Report';
+  const activeTab = REPORT_TABS.find((t) => t.id === activeReport);
+  const activeTitle = activeTab?.title ?? activeTab?.label ?? 'Report';
+  const forecastTargetDate = getForecastTargetDate(horizon, todayStr);
 
   return (
     <div className="space-y-6">
@@ -422,7 +470,7 @@ export function ReportsClientView({
             Reports
           </h1>
           <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
-            Analyze cashflow, net worth trends, budget adherence, and category spending over time
+            Analyze cashflow, net worth trends, future projections, budget adherence, and category spending over time
           </p>
         </div>
 
@@ -453,70 +501,106 @@ export function ReportsClientView({
 
       {/* Filter Controls Card */}
       <div className="rounded-2xl border border-zinc-200 bg-white p-4 shadow-xs dark:border-zinc-800 dark:bg-zinc-900 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          {/* Quick Presets */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {DATE_WINDOW_PRESETS.map((preset) => {
-              const isSelected = activePreset === preset.value;
-              return (
-                <button
-                  key={preset.value}
-                  type="button"
-                  onClick={() => handlePresetClick(preset.value)}
-                  className={cn(
-                    'rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors border',
-                    isSelected
-                      ? 'bg-emerald-600 text-white border-emerald-600 dark:bg-emerald-600 dark:border-emerald-600'
-                      : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100 dark:bg-zinc-800/70 dark:text-zinc-300 dark:border-zinc-700 dark:hover:bg-zinc-800'
-                  )}
+        {activeReport === 'net_worth_forecast' ? (
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            {/* Horizon Offset Presets */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {FORECAST_HORIZON_OPTIONS.map((opt) => {
+                const isSelected = horizon === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => handleHorizonChange(opt.value)}
+                    className={cn(
+                      'rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors border',
+                      isSelected
+                        ? 'bg-emerald-600 text-white border-emerald-600 dark:bg-emerald-600 dark:border-emerald-600'
+                        : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100 dark:bg-zinc-800/70 dark:text-zinc-300 dark:border-zinc-700 dark:hover:bg-zinc-800'
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Read-only Forecast Date Range */}
+            <div className="inline-flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300 self-start lg:self-auto">
+              <Calendar className="h-3.5 w-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
+              <span>Today ({formatIsoDateMedium(todayStr)})</span>
+              <ArrowRight className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
+              <span>{formatIsoDateMedium(forecastTargetDate)}</span>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            {/* Quick Presets */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {DATE_WINDOW_PRESETS.map((preset) => {
+                const isSelected = activePreset === preset.value;
+                return (
+                  <button
+                    key={preset.value}
+                    type="button"
+                    onClick={() => handlePresetClick(preset.value)}
+                    className={cn(
+                      'rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors border',
+                      isSelected
+                        ? 'bg-emerald-600 text-white border-emerald-600 dark:bg-emerald-600 dark:border-emerald-600'
+                        : 'bg-zinc-50 text-zinc-700 border-zinc-200 hover:bg-zinc-100 dark:bg-zinc-800/70 dark:text-zinc-300 dark:border-zinc-700 dark:hover:bg-zinc-800'
+                    )}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Start / End Date Inputs */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <label
+                  htmlFor="report-start-date"
+                  className="text-xs font-medium text-zinc-500 dark:text-zinc-400"
                 >
-                  {preset.label}
-                </button>
-              );
-            })}
-          </div>
+                  From
+                </label>
+                <input
+                  id="report-start-date"
+                  type="date"
+                  value={startDate}
+                  max={endDate}
+                  onChange={(e) => handleStartDateChange(e.target.value)}
+                  className="rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 text-xs sm:text-sm text-zinc-900 shadow-2xs focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                />
+              </div>
 
-          {/* Start / End Date Inputs */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5">
-              <label
-                htmlFor="report-start-date"
-                className="text-xs font-medium text-zinc-500 dark:text-zinc-400"
-              >
-                From
-              </label>
-              <input
-                id="report-start-date"
-                type="date"
-                value={startDate}
-                max={endDate}
-                onChange={(e) => handleStartDateChange(e.target.value)}
-                className="rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 text-xs sm:text-sm text-zinc-900 shadow-2xs focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-              />
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <label
-                htmlFor="report-end-date"
-                className="text-xs font-medium text-zinc-500 dark:text-zinc-400"
-              >
-                To
-              </label>
-              <input
-                id="report-end-date"
-                type="date"
-                value={endDate}
-                min={startDate}
-                onChange={(e) => handleEndDateChange(e.target.value)}
-                className="rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 text-xs sm:text-sm text-zinc-900 shadow-2xs focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-              />
+              <div className="flex items-center gap-1.5">
+                <label
+                  htmlFor="report-end-date"
+                  className="text-xs font-medium text-zinc-500 dark:text-zinc-400"
+                >
+                  To
+                </label>
+                <input
+                  id="report-end-date"
+                  type="date"
+                  value={endDate}
+                  min={startDate}
+                  onChange={(e) => handleEndDateChange(e.target.value)}
+                  className="rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 text-xs sm:text-sm text-zinc-900 shadow-2xs focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                />
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         {/* Report-specific secondary controls */}
         <div className="flex flex-wrap items-center gap-3 pt-3 border-t border-zinc-100 dark:border-zinc-800">
-          {activeReport === 'cashflow' || activeReport === 'net_worth' ? (
+          {activeReport === 'cashflow' ||
+          activeReport === 'net_worth' ||
+          activeReport === 'net_worth_forecast' ? (
             <>
               <div className="flex items-center gap-2">
                 <label
@@ -662,6 +746,10 @@ export function ReportsClientView({
                 (accountId
                   ? 'Closing balance trend at the end of each period for the selected account.'
                   : 'Closing net worth trend across all included accounts.')}
+              {activeReport === 'net_worth_forecast' &&
+                (accountId
+                  ? 'Projected balance starting from today using scheduled payments affecting the selected account.'
+                  : 'Projected net worth starting from today across all included accounts using scheduled payments.')}
               {activeReport === 'budget_adherence' &&
                 (selectedBudget
                   ? `Comparing period spending against ${selectedBudget.name} target.`
@@ -692,6 +780,13 @@ export function ReportsClientView({
             <NetWorthChart
               periods={netWorthData?.periods ?? []}
               onSelectPeriod={handleSelectCashflowOrNetWorthPeriod}
+            />
+          )}
+
+          {activeReport === 'net_worth_forecast' && (
+            <NetWorthForecastChart
+              data={netWorthForecastData}
+              isSingleAccount={Boolean(accountId)}
             />
           )}
 

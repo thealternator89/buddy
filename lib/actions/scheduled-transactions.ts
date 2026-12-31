@@ -44,6 +44,7 @@ function revalidateScheduledPaths() {
   safeRevalidatePath('/scheduled');
   safeRevalidatePath('/transactions');
   safeRevalidatePath('/accounts');
+  safeRevalidatePath('/reports');
 }
 
 export interface ScheduledTransactionWithDetails {
@@ -65,6 +66,7 @@ export interface ScheduledTransactionWithDetails {
   nextDueDate: string; // Effective next due date (dynamically resolved for deadline/approximate)
   baseNextDueDate: string; // Raw persisted nextDueDate in DB
   reminderDaysBefore: number;
+  skippedCycles: string[];
   notes: string | null;
   createdAt: Date;
 }
@@ -324,6 +326,7 @@ export async function getScheduledTransactions(
       nextDueDate: effectiveNextDueDate,
       baseNextDueDate: r.nextDueDate,
       reminderDaysBefore: r.reminderDaysBefore,
+      skippedCycles: parseSkippedCycles(r.skippedCycles),
       notes: r.notes,
       createdAt: r.createdAt,
     };

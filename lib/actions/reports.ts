@@ -13,20 +13,34 @@ import {
 } from '@/lib/db/schema';
 import { requireUser } from '@/lib/auth';
 import { getAccountsWithBalances, AccountWithBalance } from '@/lib/actions/accounts';
+import { getScheduledTransactions } from '@/lib/actions/scheduled-transactions';
+import { getServerTodayIso } from '@/lib/server-timezone';
 import { toUtcIsoDateString } from '@/lib/utils/budget';
 import {
+  ForecastHorizon,
   generateReportPeriods,
   isValidIsoDate,
+  NetWorthForecastPeriodPoint,
+  NetWorthForecastReportData,
+  projectScheduledNetWorth,
   ReportFrequency,
   ReportPeriod,
   SpendingGrouping,
   SpendingCategoryItem,
   SpendingReportData,
   UNCATEGORIZED_CATEGORY_ID,
+  getForecastTargetDate,
 } from '@/lib/utils/reports';
-import { and, asc, eq, gte, inArray, isNull, lt, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, isNull, lt, lte, sql } from 'drizzle-orm';
 
-export type { SpendingGrouping, SpendingCategoryItem, SpendingReportData };
+export type {
+  SpendingGrouping,
+  SpendingCategoryItem,
+  SpendingReportData,
+  ForecastHorizon,
+  NetWorthForecastPeriodPoint,
+  NetWorthForecastReportData,
+};
 
 export interface ReportBudgetOption {
   budgetId: string;
@@ -384,6 +398,123 @@ export async function getNetWorthReportData(params: {
   });
 
   return { periods: resultPeriods };
+}
+
+export async function getNetWorthForecastReportData(params: {
+  horizon: ForecastHorizon;
+  frequency: ReportFrequency;
+  accountId?: string | null;
+  todayOverride?: string;
+}): Promise<NetWorthForecastReportData> {
+  const user = await requireUser();
+  const { horizon, frequency, accountId, todayOverride } = params;
+
+  const todayStr = isValidIsoDate(todayOverride)
+    ? todayOverride
+    : await getServerTodayIso();
+  const targetDate = getForecastTargetDate(horizon, todayStr);
+
+  let includedAccountIds: string[] = [];
+  if (accountId) {
+    const targetAcc = await db
+      .select({ id: accounts.id })
+      .from(accounts)
+      .where(and(eq(accounts.id, accountId), eq(accounts.userId, user.id)))
+      .limit(1);
+    if (targetAcc.length === 0) {
+      return projectScheduledNetWorth({
+        startingBalanceCents: 0,
+        todayStr,
+        horizon,
+        frequency,
+        includedAccountIds: new Set(),
+        schedules: [],
+      });
+    }
+    includedAccountIds = [accountId];
+  } else {
+    const activeNetWorthAccounts = await db
+      .select({ id: accounts.id })
+      .from(accounts)
+      .where(
+        and(
+          eq(accounts.userId, user.id),
+          eq(accounts.isArchived, false),
+          eq(accounts.excludeFromNetWorth, false)
+        )
+      );
+    includedAccountIds = activeNetWorthAccounts.map((a) => a.id);
+  }
+
+  if (includedAccountIds.length === 0) {
+    return projectScheduledNetWorth({
+      startingBalanceCents: 0,
+      todayStr,
+      horizon,
+      frequency,
+      includedAccountIds: new Set(),
+      schedules: [],
+    });
+  }
+
+  const [currentBalanceResult, postDatedRows, scheduledList] = await Promise.all([
+    db
+      .select({
+        totalCents: sql<number>`coalesce(sum(${transactions.amountCents}), 0)`,
+      })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.userId, user.id),
+          inArray(transactions.accountId, includedAccountIds),
+          lte(transactions.date, todayStr)
+        )
+      ),
+    db
+      .select({
+        date: transactions.date,
+        totalCents: sql<number>`coalesce(sum(${transactions.amountCents}), 0)`,
+      })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.userId, user.id),
+          inArray(transactions.accountId, includedAccountIds),
+          gt(transactions.date, todayStr),
+          lte(transactions.date, targetDate)
+        )
+      )
+      .groupBy(transactions.date)
+      .orderBy(asc(transactions.date)),
+    getScheduledTransactions(todayStr),
+  ]);
+
+  const startingBalanceCents = Number(currentBalanceResult[0]?.totalCents ?? 0);
+  const includedSet = new Set(includedAccountIds);
+
+  return projectScheduledNetWorth({
+    startingBalanceCents,
+    todayStr,
+    horizon,
+    frequency,
+    includedAccountIds: includedSet,
+    schedules: scheduledList.map((s) => ({
+      id: s.id,
+      accountId: s.accountId,
+      transferAccountId: s.transferAccountId,
+      scheduleType: s.scheduleType,
+      direction: s.direction,
+      amountCents: s.amountCents,
+      frequency: s.frequency,
+      startDate: s.startDate,
+      effectiveNextDueDate: s.nextDueDate,
+      skippedCycles: s.skippedCycles,
+    })),
+    futureTransactions: postDatedRows.map((row) => ({
+      date: row.date,
+      amountCents: Number(row.totalCents),
+    })),
+  });
 }
 
 export async function getBudgetAdherenceReportData(params: {

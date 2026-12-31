@@ -4,12 +4,14 @@ import {
   getReportMeta,
   getCashflowReportData,
   getNetWorthReportData,
+  getNetWorthForecastReportData,
   getBudgetAdherenceReportData,
   getSpendingReportData,
 } from '@/lib/actions/reports';
 import {
   ReportType,
   ReportFrequency,
+  ForecastHorizon,
   SpendingGrouping,
   getPresetWindow,
   isValidIsoDate,
@@ -19,7 +21,7 @@ import { ReportsClientView } from '@/components/ReportsClientView';
 export const metadata = {
   title: 'Reports | Buddy',
   description:
-    'Analyze incoming/outgoing cashflow, net worth trends, budget adherence, and category spending',
+    'Analyze incoming/outgoing cashflow, net worth trends, future net worth projections, budget adherence, and category spending',
 };
 
 interface PageProps {
@@ -29,9 +31,11 @@ interface PageProps {
 const VALID_REPORTS: ReportType[] = [
   'cashflow',
   'net_worth',
+  'net_worth_forecast',
   'budget_adherence',
   'spending',
 ];
+const VALID_HORIZONS: ForecastHorizon[] = ['1m', '3m', '6m', '1y', '2y'];
 const VALID_FREQUENCIES: ReportFrequency[] = [
   'weekly',
   'fortnightly',
@@ -82,6 +86,15 @@ export default async function ReportsPage({ searchParams }: PageProps) {
       ? (rawFrequency as ReportFrequency)
       : 'monthly';
 
+  const rawHorizon =
+    typeof resolvedParams.horizon === 'string'
+      ? resolvedParams.horizon
+      : undefined;
+  const initialHorizon: ForecastHorizon =
+    rawHorizon && VALID_HORIZONS.includes(rawHorizon as ForecastHorizon)
+      ? (rawHorizon as ForecastHorizon)
+      : '1y';
+
   const rawAccount =
     typeof resolvedParams.account === 'string' ? resolvedParams.account : '';
   const initialAccountId = meta.accounts.some((a) => a.id === rawAccount)
@@ -113,6 +126,7 @@ export default async function ReportsPage({ searchParams }: PageProps) {
   const [
     initialCashflowData,
     initialNetWorthData,
+    initialNetWorthForecastData,
     initialBudgetAdherenceData,
     initialSpendingData,
   ] = await Promise.all([
@@ -130,6 +144,14 @@ export default async function ReportsPage({ searchParams }: PageProps) {
           endDate: initialEndDate,
           frequency: initialFrequency,
           accountId: initialAccountId || null,
+        })
+      : Promise.resolve(null),
+    initialReport === 'net_worth_forecast'
+      ? getNetWorthForecastReportData({
+          horizon: initialHorizon,
+          frequency: initialFrequency,
+          accountId: initialAccountId || null,
+          todayOverride: todayStr,
         })
       : Promise.resolve(null),
     initialReport === 'budget_adherence' && initialBudgetId
@@ -157,12 +179,14 @@ export default async function ReportsPage({ searchParams }: PageProps) {
       initialStartDate={initialStartDate}
       initialEndDate={initialEndDate}
       initialFrequency={initialFrequency}
+      initialHorizon={initialHorizon}
       initialAccountId={initialAccountId}
       initialBudgetId={initialBudgetId}
       initialGrouping={initialGrouping}
       initialExcludedCategoryIds={initialExcludedCategoryIds}
       initialCashflowData={initialCashflowData}
       initialNetWorthData={initialNetWorthData}
+      initialNetWorthForecastData={initialNetWorthForecastData}
       initialBudgetAdherenceData={initialBudgetAdherenceData}
       initialSpendingData={initialSpendingData}
     />

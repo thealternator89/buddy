@@ -1,9 +1,21 @@
 import { APP_CONFIG } from '@/lib/constants';
-import { getLocalTodayIso } from '@/lib/utils/scheduled';
+import {
+  calculateNextDueDate,
+  getLocalTodayIso,
+  ScheduledDirection,
+  ScheduledFrequency,
+  ScheduleType,
+} from '@/lib/utils/scheduled';
 
-export type ReportType = 'cashflow' | 'net_worth' | 'budget_adherence' | 'spending';
+export type ReportType =
+  | 'cashflow'
+  | 'net_worth'
+  | 'net_worth_forecast'
+  | 'budget_adherence'
+  | 'spending';
 export type ReportFrequency = 'weekly' | 'fortnightly' | 'monthly' | 'quarterly' | 'yearly';
 export type DateWindowPreset = '3m' | '6m' | '12m' | 'ytd' | 'all' | 'custom';
+export type ForecastHorizon = '1m' | '3m' | '6m' | '1y' | '2y';
 export type SpendingGrouping = 'top_level' | 'direct';
 
 export const UNCATEGORIZED_CATEGORY_ID = 'uncategorized';
@@ -123,6 +135,55 @@ export const DATE_WINDOW_PRESETS: {
   { value: 'ytd', label: 'YTD' },
   { value: 'all', label: 'All Time' },
 ];
+
+export const FORECAST_HORIZON_OPTIONS: {
+  value: ForecastHorizon;
+  label: string;
+  months: number;
+}[] = [
+  { value: '1m', label: '1M', months: 1 },
+  { value: '3m', label: '3M', months: 3 },
+  { value: '6m', label: '6M', months: 6 },
+  { value: '1y', label: '1Y', months: 12 },
+  { value: '2y', label: '2Y', months: 24 },
+];
+
+export interface ForecastScheduleInput {
+  id: string;
+  accountId: string;
+  transferAccountId: string | null;
+  scheduleType: ScheduleType;
+  direction: ScheduledDirection;
+  amountCents: number | null;
+  frequency: ScheduledFrequency;
+  startDate: string;
+  effectiveNextDueDate: string;
+  skippedCycles?: string[];
+}
+
+export interface NetWorthForecastPeriodPoint extends ReportPeriod {
+  isCurrentState: boolean;
+  balanceCents: number;
+  changeCents: number;
+  cumulativeChangeCents: number;
+  incomingCents: number;
+  outgoingCents: number;
+  scheduledCount: number;
+  approximateCount: number;
+}
+
+export interface NetWorthForecastReportData {
+  todayStr: string;
+  targetDate: string;
+  horizon: ForecastHorizon;
+  startingBalanceCents: number;
+  projectedEndBalanceCents: number;
+  totalChangeCents: number;
+  includedScheduledCount: number;
+  includedApproximateCount: number;
+  excludedUnsetApproximateCount: number;
+  periods: NetWorthForecastPeriodPoint[];
+}
 
 const MAX_REPORT_PERIODS = 500;
 
@@ -468,6 +529,260 @@ export function generateReportPeriods(
       isClipped,
     };
   });
+}
+
+/**
+ * Formats an ISO date string (`YYYY-MM-DD`) in UTC as e.g. `Jan 1, 2027`.
+ */
+export function formatIsoDateMedium(dateStr: string): string {
+  return formatUtcDate(dateStr, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+/**
+ * Calculates the future target date `todayStr + horizon` using clamped calendar-month math.
+ */
+export function getForecastTargetDate(
+  horizon: ForecastHorizon,
+  todayStr: string = getLocalTodayIso()
+): string {
+  const effectiveToday = isValidIsoDate(todayStr) ? todayStr : getLocalTodayIso();
+  const months =
+    FORECAST_HORIZON_OPTIONS.find((opt) => opt.value === horizon)?.months ?? 12;
+  const { year, month, day } = parseIsoDateParts(effectiveToday);
+  const totalMonths = year * 12 + (month - 1) + months;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = (((totalMonths % 12) + 12) % 12) + 1;
+  const finalDay = Math.min(day, getDaysInMonth(targetYear, targetMonth));
+  return formatIsoDate(targetYear, targetMonth, finalDay);
+}
+
+/**
+ * Projects future net worth from `todayStr` through `todayStr + horizon` by playing out
+ * all scheduled payments (including estimated amounts for approximate schedules) and any
+ * already-recorded post-dated transactions.
+ */
+export function projectScheduledNetWorth(params: {
+  startingBalanceCents: number;
+  todayStr: string;
+  horizon: ForecastHorizon;
+  frequency: ReportFrequency;
+  includedAccountIds: ReadonlySet<string>;
+  schedules: ForecastScheduleInput[];
+  futureTransactions?: Array<{ date: string; amountCents: number }>;
+}): NetWorthForecastReportData {
+  const {
+    startingBalanceCents,
+    horizon,
+    frequency,
+    includedAccountIds,
+    schedules,
+    futureTransactions,
+  } = params;
+  const effectiveToday = isValidIsoDate(params.todayStr)
+    ? params.todayStr
+    : getLocalTodayIso();
+  const targetDate = getForecastTargetDate(horizon, effectiveToday);
+
+  interface ForecastEvent {
+    kind: 'scheduled' | 'transaction';
+    date: string;
+    deltaCents: number;
+    isApproximate: boolean;
+  }
+
+  const events: ForecastEvent[] = [];
+  let includedScheduledCount = 0;
+  let includedApproximateCount = 0;
+  let excludedUnsetApproximateCount = 0;
+
+  for (const s of schedules) {
+    if (s.amountCents === null || s.amountCents === 0) {
+      const affectsIncluded =
+        s.transferAccountId !== null
+          ? includedAccountIds.has(s.accountId) !==
+            includedAccountIds.has(s.transferAccountId)
+          : includedAccountIds.has(s.accountId);
+      if (affectsIncluded && (s.scheduleType === 'approximate' || s.amountCents === null)) {
+        excludedUnsetApproximateCount += 1;
+      }
+      continue;
+    }
+
+    let deltaCents = 0;
+    if (s.transferAccountId !== null) {
+      const abs = Math.abs(s.amountCents);
+      deltaCents =
+        (includedAccountIds.has(s.accountId) ? -abs : 0) +
+        (includedAccountIds.has(s.transferAccountId) ? abs : 0);
+      if (deltaCents === 0) {
+        continue;
+      }
+    } else {
+      if (!includedAccountIds.has(s.accountId)) {
+        continue;
+      }
+      const abs = Math.abs(s.amountCents);
+      deltaCents = s.direction === 'income' ? abs : -abs;
+    }
+
+    const skippedSet = new Set(s.skippedCycles ?? []);
+    const isApproximate = s.scheduleType === 'approximate';
+    let hadOccurrence = false;
+
+    if (s.effectiveNextDueDate < effectiveToday) {
+      events.push({
+        kind: 'scheduled',
+        date: effectiveToday,
+        deltaCents,
+        isApproximate,
+      });
+      hadOccurrence = true;
+
+      if (s.frequency !== 'once') {
+        let cursor = calculateNextDueDate(
+          s.effectiveNextDueDate,
+          s.frequency,
+          s.startDate
+        );
+        let advanceGuard = 0;
+        while (cursor !== null && cursor < effectiveToday && advanceGuard < 10000) {
+          cursor = calculateNextDueDate(cursor, s.frequency, s.startDate);
+          advanceGuard += 1;
+        }
+
+        let emitGuard = 0;
+        while (cursor !== null && cursor <= targetDate && emitGuard < 1000) {
+          if (!skippedSet.has(cursor)) {
+            events.push({
+              kind: 'scheduled',
+              date: cursor,
+              deltaCents,
+              isApproximate,
+            });
+          }
+          cursor = calculateNextDueDate(cursor, s.frequency, s.startDate);
+          emitGuard += 1;
+        }
+      }
+    } else {
+      let cursor: string | null = s.effectiveNextDueDate;
+      let emitGuard = 0;
+      while (cursor !== null && cursor <= targetDate && emitGuard < 1000) {
+        if (!skippedSet.has(cursor)) {
+          events.push({
+            kind: 'scheduled',
+            date: cursor,
+            deltaCents,
+            isApproximate,
+          });
+          hadOccurrence = true;
+        }
+        cursor = calculateNextDueDate(cursor, s.frequency, s.startDate);
+        emitGuard += 1;
+      }
+    }
+
+    if (hadOccurrence) {
+      includedScheduledCount += 1;
+      if (isApproximate) {
+        includedApproximateCount += 1;
+      }
+    }
+  }
+
+  for (const tx of futureTransactions ?? []) {
+    if (tx.date > effectiveToday && tx.date <= targetDate) {
+      events.push({
+        kind: 'transaction',
+        date: tx.date,
+        deltaCents: tx.amountCents,
+        isApproximate: false,
+      });
+    }
+  }
+
+  events.sort((a, b) => a.date.localeCompare(b.date));
+
+  const calendarPeriods = generateReportPeriods(
+    effectiveToday,
+    targetDate,
+    frequency,
+    'clip'
+  );
+
+  const currentPoint: NetWorthForecastPeriodPoint = {
+    key: `current_${effectiveToday}`,
+    startDate: effectiveToday,
+    endDate: effectiveToday,
+    effectiveStartDate: effectiveToday,
+    effectiveEndDate: effectiveToday,
+    label: 'Now',
+    rangeLabel: `Current State (${formatIsoDateMedium(effectiveToday)})`,
+    isClipped: false,
+    isCurrentState: true,
+    balanceCents: startingBalanceCents,
+    changeCents: 0,
+    cumulativeChangeCents: 0,
+    incomingCents: 0,
+    outgoingCents: 0,
+    scheduledCount: 0,
+    approximateCount: 0,
+  };
+
+  let runningBalanceCents = startingBalanceCents;
+  let eventIdx = 0;
+
+  const forecastPoints: NetWorthForecastPeriodPoint[] = calendarPeriods.map((p) => {
+    let periodDelta = 0;
+    let incomingCents = 0;
+    let outgoingCents = 0;
+    let scheduledCount = 0;
+    let approximateCount = 0;
+
+    while (eventIdx < events.length && events[eventIdx].date <= p.effectiveEndDate) {
+      const ev = events[eventIdx];
+      periodDelta += ev.deltaCents;
+      if (ev.deltaCents > 0) {
+        incomingCents += ev.deltaCents;
+      } else if (ev.deltaCents < 0) {
+        outgoingCents += Math.abs(ev.deltaCents);
+      }
+      if (ev.kind === 'scheduled') {
+        scheduledCount += 1;
+        if (ev.isApproximate) {
+          approximateCount += 1;
+        }
+      }
+      eventIdx += 1;
+    }
+
+    runningBalanceCents += periodDelta;
+
+    return {
+      ...p,
+      isCurrentState: false,
+      balanceCents: runningBalanceCents,
+      changeCents: periodDelta,
+      cumulativeChangeCents: runningBalanceCents - startingBalanceCents,
+      incomingCents,
+      outgoingCents,
+      scheduledCount,
+      approximateCount,
+    };
+  });
+
+  return {
+    todayStr: effectiveToday,
+    targetDate,
+    horizon,
+    startingBalanceCents,
+    projectedEndBalanceCents: runningBalanceCents,
+    totalChangeCents: runningBalanceCents - startingBalanceCents,
+    includedScheduledCount,
+    includedApproximateCount,
+    excludedUnsetApproximateCount,
+    periods: [currentPoint, ...forecastPoints],
+  };
 }
 
 /**
