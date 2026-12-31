@@ -46,6 +46,11 @@ export function NetWorthChart({ periods, onSelectPeriod }: NetWorthChartProps) {
   const hasPositive = data.some((d) => d.balanceDollars > 0);
   const hasNegative = data.some((d) => d.balanceDollars < 0);
   const showZeroLine = hasPositive && hasNegative;
+  const yAxisDomain: [number | 'auto', number | 'auto'] = !hasNegative
+    ? [0, 'auto']
+    : !hasPositive
+      ? ['auto', 0]
+      : ['auto', 'auto'];
 
   const handleChartClick = (state: MouseHandlerDataParam) => {
     const idx =
@@ -80,7 +85,7 @@ export function NetWorthChart({ periods, onSelectPeriod }: NetWorthChartProps) {
             interval="preserveStartEnd"
           />
           <YAxis
-            domain={['auto', 'auto']}
+            domain={yAxisDomain}
             tickFormatter={(v) => formatCompactCurrencyAxis(Number(v))}
             tick={{ fontSize: 12, fill: '#71717a' }}
             axisLine={false}
