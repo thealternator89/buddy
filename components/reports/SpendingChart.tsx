@@ -128,8 +128,24 @@ export function SpendingChart({
             </button>
           </div>
         ) : (
-          <div className="relative h-[340px] sm:h-[400px] w-full">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="relative isolate h-[340px] sm:h-[400px] w-full">
+            {/* Donut Center Summary */}
+            <div className="pointer-events-none absolute inset-0 z-0 flex flex-col items-center justify-center text-center px-16">
+              <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                {hasExclusions ? 'Included Spending' : 'Total Spending'}
+              </span>
+              <span className="mt-0.5 text-lg sm:text-xl font-bold tabular-nums text-zinc-900 dark:text-zinc-50">
+                {formatCurrency(derived.includedTotalSpentCents)}
+              </span>
+              {hasExclusions && (
+                <span className="mt-0.5 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
+                  of {formatCurrency(derived.allTotalSpentCents)} total
+                </span>
+              )}
+            </div>
+
+            <div className="relative z-10 h-full w-full">
+              <ResponsiveContainer width="100%" height="100%">
               <PieChart>
                 <Pie
                   data={derived.slices}
@@ -167,6 +183,7 @@ export function SpendingChart({
                   ))}
                 </Pie>
                 <Tooltip
+                  wrapperStyle={{ zIndex: 20 }}
                   content={({ active, payload }) => {
                     if (!active || !payload || payload.length === 0) return null;
                     const slice = payload[0]?.payload as SpendingPieSlice | undefined;
@@ -264,21 +281,7 @@ export function SpendingChart({
                   }}
                 />
               </PieChart>
-            </ResponsiveContainer>
-
-            {/* Donut Center Summary */}
-            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-16">
-              <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                {hasExclusions ? 'Included Spending' : 'Total Spending'}
-              </span>
-              <span className="mt-0.5 text-lg sm:text-xl font-bold tabular-nums text-zinc-900 dark:text-zinc-50">
-                {formatCurrency(derived.includedTotalSpentCents)}
-              </span>
-              {hasExclusions && (
-                <span className="mt-0.5 text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
-                  of {formatCurrency(derived.allTotalSpentCents)} total
-                </span>
-              )}
+              </ResponsiveContainer>
             </div>
           </div>
         )}
