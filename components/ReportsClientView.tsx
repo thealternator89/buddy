@@ -464,18 +464,13 @@ export function ReportsClientView({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
-            Reports
-          </h1>
-          <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
-            Analyze cashflow, net worth trends, future projections, budget adherence, and category spending over time
-          </p>
-        </div>
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <h1 className="shrink-0 text-xl sm:text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
+          Reports
+        </h1>
 
         {/* Report Selector Tabs */}
-        <div className="inline-flex rounded-xl bg-zinc-100 p-1 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 self-start sm:self-auto overflow-x-auto max-w-full">
+        <div className="inline-flex rounded-xl bg-zinc-100 p-1 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 self-start lg:self-auto overflow-x-auto max-w-full">
           {REPORT_TABS.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeReport === tab.id;
@@ -485,7 +480,7 @@ export function ReportsClientView({
                 type="button"
                 onClick={() => handleReportChange(tab.id)}
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium transition-all whitespace-nowrap',
+                  'inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium transition-all whitespace-nowrap',
                   isActive
                     ? 'bg-white text-zinc-900 shadow-xs dark:bg-zinc-800 dark:text-zinc-50'
                     : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
